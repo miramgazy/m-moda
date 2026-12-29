@@ -52,8 +52,7 @@ services:
         condition: service_healthy
       backend:
         condition: service_started
-    entrypoint: []
-    command: ["python", "manage.py", "run_telegram_bot"]
+    entrypoint: ["python", "manage.py", "run_telegram_bot"]
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-dev-secret-key-change-me}
       DJANGO_DEBUG: ${DJANGO_DEBUG:-False}
@@ -62,7 +61,8 @@ services:
 
   frontend:
     build:
-      context: ./frontend
+      context: .
+      dockerfile: frontend/Dockerfile
     restart: unless-stopped
     depends_on:
       - backend

@@ -17,7 +17,7 @@ SECRET_KEY = os.environ.get(
 
 DEBUG = os.environ.get('DJANGO_DEBUG', 'True').lower() in ('1', 'true', 'yes')
 
-ALLOWED_HOSTS = [
+_raw_hosts = [
     h.strip()
     for h in os.environ.get(
         'DJANGO_ALLOWED_HOSTS',
@@ -25,6 +25,7 @@ ALLOWED_HOSTS = [
     ).split(',')
     if h.strip()
 ]
+ALLOWED_HOSTS = list(dict.fromkeys([*_raw_hosts, 'localhost', '127.0.0.1', 'backend']))
 
 CSRF_TRUSTED_ORIGINS = [
     o.strip()
