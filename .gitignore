@@ -1,0 +1,30 @@
+# Python / Django
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+backend/db.sqlite3
+backend/staticfiles/
+backend/media/
+
+# Node / Vue
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Environment & secrets
+.env
+backend/.env
+frontend/.env
+.DS_Store
+
+# Local agent & examples
+.agent/
+agent/
+examples/
+
+# C# Print Agent build outputs
+print_agent/bin/
+print_agent/obj/
+print_agent/dist/
