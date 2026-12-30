@@ -15,6 +15,7 @@ frontend/.vite/
 scanner/node_modules/
 scanner/dist/
 scanner/.vite/
+scanner/public/zxing_reader.wasm
 
 # Environment & secrets
 .env

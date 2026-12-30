@@ -1,15 +1,18 @@
 <template>
   <div class="scanner-box">
-    <QrcodeStream
-      :key="cameraSessionKey"
-      :constraints="cameraConstraints"
-      :torch="torchActive"
-      :formats="barcodeFormats"
-      :paused="paused"
-      @detect="onDetect"
-      @camera-on="onCameraOn"
-      @error="onError"
-    />
+    <div class="stream-host">
+      <QrcodeStream
+        v-if="streamMounted"
+        :key="cameraSessionKey"
+        :constraints="cameraConstraints"
+        :torch="torchActive"
+        :formats="barcodeFormats"
+        :paused="paused"
+        @detect="onDetect"
+        @camera-on="onCameraOn"
+        @error="onError"
+      />
+    </div>
 
     <div class="scanner-overlay" aria-hidden="true">
       <div class="scan-window" :class="{ wide: wideFrame }">
@@ -17,14 +20,14 @@
         <span class="corner corner-tr" />
         <span class="corner corner-bl" />
         <span class="corner corner-br" />
-        <span v-if="!paused" class="scan-line" />
+        <span v-if="!paused && !loading && !cameraError" class="scan-line" />
       </div>
       <p class="scan-hint">{{ hint }}</p>
     </div>
 
     <div class="camera-controls">
-      <button type="button" class="ctrl-btn" @click="requestRefocus">
-        🎯 Фокус
+      <button type="button" class="ctrl-btn" @click="restartCamera">
+        🎯 Перезапуск
       </button>
       <button
         type="button"
@@ -37,22 +40,30 @@
       </button>
     </div>
 
-    <div v-if="loading" class="status-pill">
-      Запуск камеры…
+    <div v-if="loading && !cameraError" class="loading-overlay">
+      <div class="status-pill">Запуск камеры…</div>
+      <button
+        v-if="showManualStart"
+        type="button"
+        class="retry-btn"
+        @click="restartCamera"
+      >
+        📷 Нажмите для запуска камеры
+      </button>
     </div>
 
     <div v-else-if="cameraError" class="error-box">
-      <div class="error-title">Нет доступа к камере</div>
+      <div class="error-title">Не удалось запустить камеру</div>
       <div class="error-desc">{{ cameraError }}</div>
-      <button type="button" class="retry-btn" @click="requestRefocus">
-        Повторить
+      <button type="button" class="retry-btn" @click="restartCamera">
+        📷 Запустить камеру снова
       </button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { QrcodeStream } from 'vue-qrcode-reader'
 
 import { useTelegramWebApp } from '../composables/useTelegramWebApp'
@@ -75,11 +86,17 @@ const emit = defineEmits<{
 
 const { hapticImpact } = useTelegramWebApp()
 
+const streamMounted = ref(true)
 const loading = ref(true)
+const showManualStart = ref(false)
 const cameraError = ref('')
 const torchActive = ref(false)
 const torchSupported = ref(false)
 const cameraSessionKey = ref(0)
+const useFallbackConstraints = ref(false)
+const autoRetried = ref(false)
+
+let slowStartTimer: number | null = null
 
 const barcodeFormats = [
   'qr_code',
@@ -95,21 +112,39 @@ const barcodeFormats = [
   'codabar',
 ] as const
 
-const cameraConstraints = computed<MediaTrackConstraints>(() => ({
-  facingMode: 'environment',
-  width: { ideal: 1280 },
-  height: { ideal: 720 },
-  advanced: [
-    { focusMode: 'continuous' },
-    { focusMode: 'auto' },
-  ] as unknown as MediaTrackConstraintSet[],
-}))
+// Standard WebView-safe constraints (no unsupported `advanced: [{ focusMode }]` that stalls iOS/Android WebViews)
+const cameraConstraints = computed<MediaTrackConstraints>(() =>
+  useFallbackConstraints.value
+    ? {}
+    : {
+        facingMode: { ideal: 'environment' },
+      },
+)
 
 let lastValue = ''
 let lastTime = 0
 
+function armSlowStartHint() {
+  clearSlowStartTimer()
+  showManualStart.value = false
+  slowStartTimer = window.setTimeout(() => {
+    if (loading.value && !cameraError.value) {
+      showManualStart.value = true
+    }
+  }, 3500)
+}
+
+function clearSlowStartTimer() {
+  if (slowStartTimer !== null) {
+    window.clearTimeout(slowStartTimer)
+    slowStartTimer = null
+  }
+}
+
 function onCameraOn(capabilities: Partial<MediaTrackCapabilities> & { torch?: boolean }) {
+  clearSlowStartTimer()
   loading.value = false
+  showManualStart.value = false
   cameraError.value = ''
   try {
     torchSupported.value = Boolean(capabilities?.torch)
@@ -123,15 +158,43 @@ function onCameraOn(capabilities: Partial<MediaTrackCapabilities> & { torch?: bo
 }
 
 function onError(err: Error) {
+  clearSlowStartTimer()
+
+  // Automatic 1-time fallback retry if rear camera constraint failed or permission dialog caused a load timeout
+  if (
+    !autoRetried.value &&
+    (err.name === 'OverconstrainedError' ||
+      err.name === 'StreamLoadTimeoutError' ||
+      err.name === 'AbortError')
+  ) {
+    autoRetried.value = true
+    if (err.name === 'OverconstrainedError') {
+      useFallbackConstraints.value = true
+    }
+    window.setTimeout(() => {
+      restartCameraInternal(false)
+    }, 350)
+    return
+  }
+
   loading.value = false
+  showManualStart.value = false
+
   if (err.name === 'NotAllowedError') {
-    cameraError.value = 'Разрешите доступ к камере в настройках Telegram / браузера или введите код вручную.'
+    cameraError.value =
+      'Доступ к камере отклонён. Разрешите камеру для Telegram в настройках телефона или введите код вручную.'
   } else if (err.name === 'NotFoundError') {
     cameraError.value = 'Камера не найдена на устройстве. Воспользуйтесь ручным вводом.'
   } else if (err.name === 'NotReadableError') {
-    cameraError.value = 'Камера занята другим приложением.'
+    cameraError.value = 'Камера занята другим приложением. Закройте его и нажмите «Запустить камеру снова».'
+  } else if (err.name === 'OverconstrainedError') {
+    cameraError.value = 'Камера не поддерживает выбранный режим. Нажмите «Запустить камеру снова».'
+  } else if (err.name === 'StreamApiNotSupportedError') {
+    cameraError.value = 'Этот браузер не поддерживает потоковую камеру. Воспользуйтесь ручным вводом.'
+  } else if (err.name === 'InsecureContextError') {
+    cameraError.value = 'Камера работает только по HTTPS.'
   } else {
-    cameraError.value = err.message || 'Не удалось запустить камеру.'
+    cameraError.value = `${err.name || 'Ошибка'}: ${err.message || 'не удалось запустить камеру'}`
   }
 }
 
@@ -141,12 +204,28 @@ function toggleTorch() {
   hapticImpact('light')
 }
 
-function requestRefocus() {
+function restartCameraInternal(resetAutoRetry: boolean) {
+  if (resetAutoRetry) {
+    autoRetried.value = false
+  }
   loading.value = true
   cameraError.value = ''
   torchActive.value = false
-  cameraSessionKey.value += 1
+  streamMounted.value = false
+  armSlowStartHint()
+  window.setTimeout(() => {
+    cameraSessionKey.value += 1
+    streamMounted.value = true
+  }, 80)
+}
+
+function restartCamera() {
   hapticImpact('light')
+  // On explicit manual retry after an error, fall back to unconstrained default camera if needed
+  if (cameraError.value && !useFallbackConstraints.value) {
+    useFallbackConstraints.value = true
+  }
+  restartCameraInternal(true)
 }
 
 function onDetect(detectedCodes: Array<{ rawValue?: string }>) {
@@ -154,7 +233,6 @@ function onDetect(detectedCodes: Array<{ rawValue?: string }>) {
   const raw = (detectedCodes[0]?.rawValue || '').trim()
   if (raw.length < 4) return
 
-  // Debounce identical rapid scans within 1.5s
   const now = Date.now()
   if (raw === lastValue && now - lastTime < 1500) {
     return
@@ -165,26 +243,48 @@ function onDetect(detectedCodes: Array<{ rawValue?: string }>) {
   hapticImpact('heavy')
   emit('detect', raw)
 }
+
+onMounted(() => {
+  armSlowStartHint()
+})
+
+onBeforeUnmount(() => {
+  clearSlowStartTimer()
+})
 </script>
 
 <style scoped>
 .scanner-box {
   position: relative;
   width: 100%;
-  flex: 1;
-  min-height: 290px;
+  height: clamp(320px, 54dvh, 460px);
+  flex: none;
   border-radius: 20px;
   overflow: hidden;
   background: #09090b;
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-.scanner-box :deep(video) {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+.stream-host {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.stream-host :deep(> div) {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.stream-host :deep(video) {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
 }
 
 .scanner-overlay {
@@ -198,20 +298,20 @@ function onDetect(detectedCodes: Array<{ rawValue?: string }>) {
   justify-content: center;
   gap: 14px;
   padding: 16px;
-  background: rgba(0, 0, 0, 0.36);
+  background: rgba(0, 0, 0, 0.28);
 }
 
 .scan-window {
   position: relative;
-  width: min(68vw, 240px);
+  width: min(64vw, 220px);
   aspect-ratio: 1 / 1;
   border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   overflow: hidden;
 }
 
 .scan-window.wide {
-  width: min(84vw, 320px);
+  width: min(82vw, 310px);
   aspect-ratio: 2.1 / 1;
 }
 
@@ -289,7 +389,7 @@ function onDetect(detectedCodes: Array<{ rawValue?: string }>) {
 
 .ctrl-btn {
   border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(0, 0, 0, 0.55);
+  background: rgba(0, 0, 0, 0.58);
   color: #fff;
   padding: 8px 12px;
   border-radius: 12px;
@@ -310,15 +410,22 @@ function onDetect(detectedCodes: Array<{ rawValue?: string }>) {
   cursor: not-allowed;
 }
 
-.status-pill {
+.loading-overlay {
   position: absolute;
   bottom: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 20;
+  left: 14px;
+  right: 14px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.status-pill {
   padding: 7px 14px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.72);
+  background: rgba(0, 0, 0, 0.76);
   color: #fff;
   font-size: 12px;
   font-weight: 600;
@@ -347,13 +454,12 @@ function onDetect(detectedCodes: Array<{ rawValue?: string }>) {
 .error-desc {
   font-size: 13px;
   color: #d4d4d8;
-  max-width: 280px;
+  max-width: 290px;
   line-height: 1.4;
 }
 
 .retry-btn {
-  margin-top: 4px;
-  padding: 10px 18px;
+  padding: 11px 18px;
   border-radius: 12px;
   border: none;
   background: #2563eb;
