@@ -262,7 +262,7 @@ public static class LabelPrinterDriver
         return pages;
     }
 
-    private static Bitmap GenerateQrBitmap(string content)
+    internal static Bitmap GenerateQrBitmap(string content)
     {
         using var generator = new QRCodeGenerator();
         using var qrData = generator.CreateQrCode(content, QRCodeGenerator.ECCLevel.M);

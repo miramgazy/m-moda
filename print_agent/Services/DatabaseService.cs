@@ -7,6 +7,32 @@ public sealed class DatabaseService
 {
     public const string AppVersion = "2.0.0";
 
+    public static string SanitizeHost(string rawHost)
+    {
+        string host = (rawHost ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(host))
+        {
+            return string.Empty;
+        }
+
+        if (host.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            host = host["https://".Length..];
+        }
+        else if (host.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            host = host["http://".Length..];
+        }
+
+        int slashIdx = host.IndexOf('/');
+        if (slashIdx >= 0)
+        {
+            host = host[..slashIdx];
+        }
+
+        return host.Trim();
+    }
+
     public static string BuildConnectionString(AgentConfig config)
     {
         var sslMode = config.DbSslMode switch
@@ -18,7 +44,7 @@ public sealed class DatabaseService
 
         var builder = new NpgsqlConnectionStringBuilder
         {
-            Host = config.DbHost.Trim(),
+            Host = SanitizeHost(config.DbHost),
             Port = config.DbPort > 0 ? config.DbPort : 5432,
             Database = config.DbName.Trim(),
             Username = config.DbUser.Trim(),

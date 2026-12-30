@@ -327,7 +327,7 @@ public sealed class MainForm : Form
         var lblW = new Label { Text = "Ширина строки:", AutoSize = true, Location = new Point(16, 30) };
         _cmbReceiptWidth = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140, Location = new Point(130, 26) };
         _cmbReceiptWidth.Items.AddRange(new object[] { "32 символа (58 мм)", "42 символа (72 мм)", "48 символов (80 мм)" });
-        _chkCutPaper = new CheckBox { Text = "Автоотрезка ленты (ESC/POS GS V 0)", AutoSize = true, Location = new Point(300, 28) };
+        _chkCutPaper = new CheckBox { Text = "Автоотрезка ESC/POS (только для сетевого принтера)", AutoSize = true, Location = new Point(290, 28) };
         _grpReceiptSettings.Controls.AddRange(new Control[] { lblW, _cmbReceiptWidth, _chkCutPaper });
         mainStack.Controls.Add(_grpReceiptSettings);
 
@@ -621,7 +621,7 @@ public sealed class MainForm : Form
         {
             AgentId = _config.AgentId,
             AgentName = string.IsNullOrWhiteSpace(_txtAgentName.Text) ? $"Касса ({Environment.MachineName})" : _txtAgentName.Text.Trim(),
-            DbHost = _txtDbHost.Text.Trim(),
+            DbHost = DatabaseService.SanitizeHost(_txtDbHost.Text),
             DbPort = (int)_numDbPort.Value,
             DbName = _txtDbName.Text.Trim(),
             DbUser = _txtDbUser.Text.Trim(),
@@ -813,6 +813,7 @@ public sealed class MainForm : Form
         _btnRefreshPrinters.Enabled = isWindows;
         _txtNetworkIp.Enabled = !isWindows;
         _numNetworkPort.Enabled = !isWindows;
+        _chkCutPaper.Enabled = !isWindows;
     }
 
     private void ApplyLabelPreset()

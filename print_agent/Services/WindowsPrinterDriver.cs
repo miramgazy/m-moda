@@ -44,11 +44,17 @@ public static class WindowsPrinterDriver
                 useAsciiCurrency: false
             );
 
+            using Bitmap? qrBitmap = config.PrintQrCode && !string.IsNullOrWhiteSpace(order.OrderNumber)
+                ? LabelPrinterDriver.GenerateQrBitmap(order.OrderNumber)
+                : null;
+
             using var doc = new PrintDocument();
             doc.DocumentName = $"MMODA Receipt {order.OrderNumber}";
             doc.PrinterSettings.PrinterName = printerName;
 
             int lineIndex = 0;
+            bool qrDrawn = qrBitmap is null;
+
             doc.PrintPage += (_, e) =>
             {
                 if (e.Graphics is null)
@@ -65,6 +71,14 @@ public static class WindowsPrinterDriver
                 float lineHeight = font.GetHeight(e.Graphics) + 2f;
                 float y = 8f;
                 float maxY = e.PageBounds.Height > 100 ? e.PageBounds.Height - 16f : float.MaxValue;
+
+                float textWidth = lines.Count > 0 ? e.Graphics.MeasureString(lines[0], font).Width : 180f;
+                float pageUsableWidth = e.PageBounds.Width > 80 ? e.PageBounds.Width - 8f : textWidth;
+                float receiptWidth = Math.Min(textWidth, pageUsableWidth);
+                if (receiptWidth < 80f)
+                {
+                    receiptWidth = pageUsableWidth;
+                }
 
                 while (lineIndex < lines.Count)
                 {
@@ -85,34 +99,38 @@ public static class WindowsPrinterDriver
                     }
                 }
 
+                // Render QR code directly inside the same PrintDocument (iiko-style single job),
+                // avoiding a second RAW ESC/POS job that causes extra paper cuts and split output.
+                if (!qrDrawn && qrBitmap is not null)
+                {
+                    float targetQrSize = config.ReceiptCharsPerLine <= 34 ? 115f : 140f;
+                    float qrSize = Math.Clamp(Math.Min(targetQrSize, receiptWidth * 0.72f), 72f, 160f);
+                    float captionHeight = lineHeight;
+                    float neededHeight = 10f + qrSize + 4f + captionHeight + 12f;
+
+                    if (y + neededHeight > maxY && y > 30f)
+                    {
+                        e.HasMorePages = true;
+                        return;
+                    }
+
+                    float qrX = Math.Max(4f, 4f + (receiptWidth - qrSize) / 2f);
+                    e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                    e.Graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                    e.Graphics.DrawImage(qrBitmap, qrX, y + 8f, qrSize, qrSize);
+
+                    using var captionFont = new Font("Consolas", Math.Max(7.5f, fontSize - 1f), FontStyle.Regular);
+                    using var sf = new StringFormat { Alignment = StringAlignment.Center };
+                    var captionRect = new RectangleF(4f, y + 8f + qrSize + 4f, receiptWidth, captionHeight);
+                    e.Graphics.DrawString(order.OrderNumber, captionFont, brush, captionRect, sf);
+
+                    qrDrawn = true;
+                }
+
                 e.HasMorePages = false;
             };
 
             doc.Print();
-
-            // Optional RAW ESC/POS QR code and paper cut (for thermal receipt printers)
-            var rawTail = new List<byte>();
-            if (config.PrintQrCode)
-            {
-                rawTail.AddRange(ReceiptFormatter.BuildEscPosQrCommands(order.OrderNumber));
-            }
-            if (config.CutPaper)
-            {
-                rawTail.AddRange(ReceiptFormatter.BuildEscPosCutCommand());
-            }
-
-            if (rawTail.Count > 0)
-            {
-                // Best-effort RAW commands (virtual PDF/XPS printers safely ignore RAW ESC/POS)
-                try
-                {
-                    RawPrinterHelper.SendBytesToPrinter(printerName, rawTail.ToArray());
-                }
-                catch
-                {
-                    // Ignore RAW tail failure after text page succeeded
-                }
-            }
         });
     }
 

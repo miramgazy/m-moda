@@ -211,7 +211,7 @@ public static class ReceiptFormatter
 
     public static byte[] BuildEscPosCutCommand()
     {
-        // Feed 3 lines + GS V 0 full cut
-        return new byte[] { 0x0A, 0x0A, 0x0A, 0x1D, 0x56, 0x00 };
+        // Feed 4 lines (ESC d 4) + GS V 66 0 partial cut (reliable on Epson / Xprinter)
+        return new byte[] { 0x1B, 0x64, 0x04, 0x1D, 0x56, 0x42, 0x00 };
     }
 }
