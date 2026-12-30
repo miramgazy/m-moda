@@ -18,11 +18,7 @@ from .serializers import (
 
 
 def _pickup_address_payload() -> dict:
-    return {
-        'city': settings.PICKUP_DEFAULT_CITY,
-        'postal_code': settings.PICKUP_DEFAULT_POSTAL_CODE,
-        'address': settings.PICKUP_DEFAULT_ADDRESS,
-    }
+    return StoreSettings.get_pickup_address()
 
 
 class CategoryListView(APIView):

@@ -155,7 +155,7 @@ function handleQuickAdd(product) {
             Товары для красоты, здоровья и стиля
           </h1>
           <p class="mt-3 text-sm sm:text-base text-stone-300 leading-relaxed">
-            Актуальное наличие на складе, быстрая доставка по Казахстану и самовывоз в Алматы.
+            Актуальное наличие на складе, быстрая доставка по Казахстану и самовывоз ({{ catalogStore.pickupAddress.city }}).
           </p>
         </div>
         <div

@@ -191,8 +191,7 @@ async function handleSubmit() {
         >
           <div class="font-semibold text-stone-900 dark:text-stone-100">Пункт самовывоза</div>
           <div class="mt-1 text-stone-700 dark:text-stone-300">
-            г. {{ catalogStore.pickupAddress.city }}, {{ catalogStore.pickupAddress.postal_code }},
-            {{ catalogStore.pickupAddress.address }}
+            {{ catalogStore.formattedPickupAddress }}
           </div>
         </div>
 

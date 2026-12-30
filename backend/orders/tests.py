@@ -379,6 +379,9 @@ class CatalogDeliveryAndOrdersTests(APITestCase):
         put_resp = self.client.put(
             admin_url,
             {
+                'pickup_city': 'Астана',
+                'pickup_postal_code': '010000',
+                'pickup_address': 'пр. Мангилик Ел 20, бутик MEDINA',
                 'instagram_url': '@medina_moda_kz',
                 'tiktok_url': '@medina_moda_kz',
                 'whatsapp_phone': '8 (701) 555-44-33',
@@ -386,12 +389,40 @@ class CatalogDeliveryAndOrdersTests(APITestCase):
             format='json',
         )
         self.assertEqual(put_resp.status_code, 200)
+        self.assertEqual(put_resp.data['pickup_city'], 'Астана')
+        self.assertEqual(put_resp.data['pickup_postal_code'], '010000')
+        self.assertEqual(put_resp.data['pickup_address'], 'пр. Мангилик Ел 20, бутик MEDINA')
         self.assertEqual(put_resp.data['instagram_url'], 'https://instagram.com/medina_moda_kz')
         self.assertEqual(put_resp.data['tiktok_url'], 'https://www.tiktok.com/@medina_moda_kz')
         self.assertEqual(put_resp.data['whatsapp_url'], 'https://wa.me/77015554433')
 
-        # Public API reflects saved links
+        # Public store settings and delivery settings reflect updated pickup address
         self.client.credentials()
         pub2 = self.client.get(reverse('public-store-settings'))
         self.assertEqual(pub2.data['whatsapp_url'], 'https://wa.me/77015554433')
+        self.assertEqual(pub2.data['pickup_city'], 'Астана')
+        self.assertEqual(pub2.data['pickup_address'], 'пр. Мангилик Ел 20, бутик MEDINA')
+
+        delivery_pub = self.client.get(reverse('delivery-settings'))
+        self.assertEqual(delivery_pub.status_code, 200)
+        self.assertEqual(delivery_pub.data['pickup_address']['city'], 'Астана')
+        self.assertEqual(delivery_pub.data['pickup_address']['postal_code'], '010000')
+        self.assertEqual(delivery_pub.data['pickup_address']['address'], 'пр. Мангилик Ел 20, бутик MEDINA')
+
+        # New pickup order automatically receives the admin-configured pickup address
+        tokens = generate_customer_tokens(self.customer)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {tokens["access"]}')
+        with patch('telegram_bot.notifications.TelegramClient.send_message'):
+            order_resp = self.client.post(
+                reverse('order-create'),
+                {
+                    'items': [{'product_id': str(self.prod_in_stock.id), 'quantity': 1}],
+                    'delivery': {'type': 'pickup', 'city': '', 'postal_code': '', 'address': ''},
+                },
+                format='json',
+            )
+        self.assertEqual(order_resp.status_code, 201)
+        self.assertEqual(order_resp.data['delivery_city'], 'Астана')
+        self.assertEqual(order_resp.data['delivery_postal_code'], '010000')
+        self.assertEqual(order_resp.data['delivery_address'], 'пр. Мангилик Ел 20, бутик MEDINA')
 

@@ -159,9 +159,26 @@ class DeliverySettingAdmin(ModelAdmin):
 
 @admin.register(StoreSettings)
 class StoreSettingsAdmin(ModelAdmin):
-    list_display = ('instagram_url', 'tiktok_url', 'whatsapp_phone', 'updated_at')
+    list_display = (
+        'pickup_city',
+        'pickup_address',
+        'instagram_url',
+        'tiktok_url',
+        'whatsapp_phone',
+        'updated_at',
+    )
     readonly_fields = ('updated_at',)
     fieldsets = (
+        (
+            'Пункт самовывоза',
+            {
+                'fields': ('pickup_city', 'pickup_postal_code', 'pickup_address'),
+                'description': (
+                    'Этот адрес отображается клиентам на сайте, в оформлении заказа и '
+                    'подставляется в новые заказы с типом доставки «Самовывоз».'
+                ),
+            },
+        ),
         (
             'Социальные сети и мессенджеры',
             {

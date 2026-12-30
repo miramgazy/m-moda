@@ -2,6 +2,7 @@ from decimal import Decimal
 import re
 import uuid
 
+from django.conf import settings
 from django.db import models
 
 
@@ -225,6 +226,27 @@ class DeliverySetting(models.Model):
 
 
 class StoreSettings(models.Model):
+    pickup_city = models.CharField(
+        'Город самовывоза',
+        max_length=100,
+        blank=True,
+        default='Алматы',
+        help_text='Город, в котором находится пункт самовывоза (например: Алматы).',
+    )
+    pickup_postal_code = models.CharField(
+        'Почтовый индекс',
+        max_length=20,
+        blank=True,
+        default='050000',
+        help_text='Опционально: почтовый индекс пункта самовывоза.',
+    )
+    pickup_address = models.CharField(
+        'Адрес заведения (самовывоз)',
+        max_length=255,
+        blank=True,
+        default='ул. Пушкина 2, магазин Medina_style',
+        help_text='Улица, дом, название магазина/офиса, откуда клиенты забирают заказы.',
+    )
     instagram_url = models.CharField(
         'Instagram',
         max_length=255,
@@ -250,14 +272,17 @@ class StoreSettings(models.Model):
 
     class Meta:
         db_table = 'store_settings'
-        verbose_name = 'Соцсети и контакты магазина'
-        verbose_name_plural = 'Соцсети и контакты магазина'
+        verbose_name = 'Настройки магазина (самовывоз и соцсети)'
+        verbose_name_plural = 'Настройки магазина (самовывоз и соцсети)'
 
     def __str__(self) -> str:
-        return 'Соцсети и контакты MEDINA MODA'
+        return 'Настройки магазина MEDINA MODA'
 
     def save(self, *args, **kwargs):
         self.pk = 1
+        self.pickup_city = (self.pickup_city or '').strip() or settings.PICKUP_DEFAULT_CITY
+        self.pickup_postal_code = (self.pickup_postal_code or '').strip()
+        self.pickup_address = (self.pickup_address or '').strip() or settings.PICKUP_DEFAULT_ADDRESS
         self.instagram_url = self._normalize_social_url(self.instagram_url, 'https://instagram.com/')
         self.tiktok_url = self._normalize_social_url(self.tiktok_url, 'https://www.tiktok.com/@')
         self.whatsapp_phone = (self.whatsapp_phone or '').strip()
@@ -295,3 +320,12 @@ class StoreSettings(models.Model):
     def get_solo(cls) -> 'StoreSettings':
         obj, _ = cls.objects.get_or_create(pk=1)
         return obj
+
+    @classmethod
+    def get_pickup_address(cls) -> dict:
+        obj = cls.get_solo()
+        return {
+            'city': (obj.pickup_city or '').strip() or settings.PICKUP_DEFAULT_CITY,
+            'postal_code': (obj.pickup_postal_code or '').strip(),
+            'address': (obj.pickup_address or '').strip() or settings.PICKUP_DEFAULT_ADDRESS,
+        }

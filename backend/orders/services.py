@@ -8,7 +8,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from accounts.models import CustomerProfile
-from catalog.models import DeliverySetting, Product
+from catalog.models import DeliverySetting, Product, StoreSettings
 from telegram_bot.notifications import send_order_notifications
 
 from .models import Order, OrderItem
@@ -45,9 +45,10 @@ def create_order_atomic(
     delivery_address = (delivery_input.get('address') or '').strip()
 
     if delivery_type == DeliverySetting.DELIVERY_PICKUP:
-        delivery_city = delivery_city or settings.PICKUP_DEFAULT_CITY
-        delivery_postal_code = delivery_postal_code or settings.PICKUP_DEFAULT_POSTAL_CODE
-        delivery_address = delivery_address or settings.PICKUP_DEFAULT_ADDRESS
+        pickup = StoreSettings.get_pickup_address()
+        delivery_city = pickup['city']
+        delivery_postal_code = pickup['postal_code']
+        delivery_address = pickup['address']
     else:
         errors = {}
         if not delivery_city:

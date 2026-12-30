@@ -31,6 +31,20 @@ export const useCatalogStore = defineStore('catalog', () => {
     inStockOnly: false,
   })
 
+  const formattedPickupAddress = computed(() => {
+    const parts = []
+    if (pickupAddress.value.city) {
+      parts.push(`г. ${pickupAddress.value.city}`)
+    }
+    if (pickupAddress.value.postal_code) {
+      parts.push(pickupAddress.value.postal_code)
+    }
+    if (pickupAddress.value.address) {
+      parts.push(pickupAddress.value.address)
+    }
+    return parts.join(', ')
+  })
+
   const availableColors = computed(() => {
     const set = new Set()
     for (const p of allProducts.value) {
@@ -68,6 +82,13 @@ export const useCatalogStore = defineStore('catalog', () => {
           tiktok_url: data.tiktok_url || '',
           whatsapp_phone: data.whatsapp_phone || '',
           whatsapp_url: data.whatsapp_url || '',
+        }
+        if (data.pickup_city || data.pickup_address) {
+          pickupAddress.value = {
+            city: data.pickup_city || pickupAddress.value.city,
+            postal_code: data.pickup_postal_code ?? '',
+            address: data.pickup_address || pickupAddress.value.address,
+          }
         }
       }
     } catch (err) {
@@ -137,6 +158,7 @@ export const useCatalogStore = defineStore('catalog', () => {
     products,
     deliveryTariffs,
     pickupAddress,
+    formattedPickupAddress,
     storeSettings,
     loading,
     error,

@@ -11,6 +11,7 @@ import {
   KeyRound,
   Loader2,
   LogOut,
+  MapPin,
   Printer,
   RefreshCw,
   Save,
@@ -97,8 +98,11 @@ const printAgents = ref([])
 const agentsLoading = ref(false)
 let agentsTimer = null
 
-// Store Social Links Settings
+// Store Pickup Address & Social Links Settings
 const socialsForm = reactive({
+  pickup_city: '',
+  pickup_postal_code: '',
+  pickup_address: '',
   instagram_url: '',
   tiktok_url: '',
   whatsapp_phone: '',
@@ -209,6 +213,9 @@ async function fetchStoreSocials() {
   if (!isLoggedIn.value) return
   try {
     const data = await adminApi.get('/admin/store/settings/')
+    socialsForm.pickup_city = data.pickup_city || ''
+    socialsForm.pickup_postal_code = data.pickup_postal_code || ''
+    socialsForm.pickup_address = data.pickup_address || ''
     socialsForm.instagram_url = data.instagram_url || ''
     socialsForm.tiktok_url = data.tiktok_url || ''
     socialsForm.whatsapp_phone = data.whatsapp_phone || ''
@@ -225,10 +232,16 @@ async function saveStoreSocials() {
   socialsFeedback.value = { type: '', message: '' }
   try {
     const data = await adminApi.put('/admin/store/settings/', {
+      pickup_city: socialsForm.pickup_city.trim(),
+      pickup_postal_code: socialsForm.pickup_postal_code.trim(),
+      pickup_address: socialsForm.pickup_address.trim(),
       instagram_url: socialsForm.instagram_url.trim(),
       tiktok_url: socialsForm.tiktok_url.trim(),
       whatsapp_phone: socialsForm.whatsapp_phone.trim(),
     })
+    socialsForm.pickup_city = data.pickup_city || ''
+    socialsForm.pickup_postal_code = data.pickup_postal_code || ''
+    socialsForm.pickup_address = data.pickup_address || ''
     socialsForm.instagram_url = data.instagram_url || ''
     socialsForm.tiktok_url = data.tiktok_url || ''
     socialsForm.whatsapp_phone = data.whatsapp_phone || ''
@@ -239,14 +252,19 @@ async function saveStoreSocials() {
       whatsapp_phone: data.whatsapp_phone || '',
       whatsapp_url: data.whatsapp_url || '',
     }
+    catalogStore.pickupAddress = {
+      city: data.pickup_city || catalogStore.pickupAddress.city,
+      postal_code: data.pickup_postal_code ?? '',
+      address: data.pickup_address || catalogStore.pickupAddress.address,
+    }
     socialsFeedback.value = {
       type: 'success',
-      message: 'Ссылки соцсетей и WhatsApp сохранены и сразу обновлены на сайте.',
+      message: 'Адрес самовывоза и соцсети сохранены и сразу обновлены на сайте.',
     }
   } catch (err) {
     socialsFeedback.value = {
       type: 'error',
-      message: extractApiError(err, 'Не удалось сохранить ссылки соцсетей.'),
+      message: extractApiError(err, 'Не удалось сохранить настройки магазина.'),
     }
   } finally {
     socialsSaving.value = false
@@ -734,7 +752,7 @@ onBeforeUnmount(() => {
           @click="activeTab = 'socials'"
         >
           <Share2 class="w-4 h-4" />
-          Соцсети
+          Магазин и соцсети
         </button>
 
         <button
@@ -958,12 +976,12 @@ onBeforeUnmount(() => {
         </template>
       </section>
 
-      <!-- TAB 2: SOCIALS & WHATSAPP -->
+      <!-- TAB 2: STORE PICKUP ADDRESS & SOCIALS -->
       <section v-else-if="activeTab === 'socials'" class="space-y-5">
         <div>
-          <h2 class="font-serif text-lg font-semibold">Соцсети и WhatsApp</h2>
+          <h2 class="font-serif text-lg font-semibold">Адрес самовывоза и соцсети</h2>
           <p class="text-xs text-stone-500 dark:text-stone-400">
-            Если поле заполнено — иконка автоматически появляется на сайте. Если очистить поле — иконка скроется.
+            Укажите адрес заведения для самовывоза и ссылки на соцсети — все изменения применяются на сайте сразу после сохранения.
           </p>
         </div>
 
@@ -981,44 +999,120 @@ onBeforeUnmount(() => {
           <span>{{ socialsFeedback.message }}</span>
         </div>
 
-        <form class="space-y-4" @submit.prevent="saveStoreSocials">
-          <div>
-            <label class="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
-              Instagram (ссылка или @username)
-            </label>
-            <input
-              v-model="socialsForm.instagram_url"
-              type="text"
-              placeholder="https://instagram.com/medina_moda или @medina_moda"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none"
-            />
+        <form class="space-y-6" @submit.prevent="saveStoreSocials">
+          <!-- Pickup Address Block -->
+          <div class="p-4 sm:p-5 rounded-2xl bg-stone-50 dark:bg-stone-950 border border-stone-200/80 dark:border-stone-800 space-y-4">
+            <div class="flex items-center gap-2">
+              <MapPin class="w-4 h-4 text-brand-600 dark:text-brand-400 shrink-0" />
+              <h3 class="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                Пункт самовывоза
+              </h3>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div class="sm:col-span-2">
+                <label class="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                  Город *
+                </label>
+                <input
+                  v-model="socialsForm.pickup_city"
+                  type="text"
+                  required
+                  placeholder="Например: Алматы"
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label class="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                  Индекс (необязательно)
+                </label>
+                <input
+                  v-model="socialsForm.pickup_postal_code"
+                  type="text"
+                  placeholder="050000"
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                Адрес заведения (улица, дом, название магазина) *
+              </label>
+              <input
+                v-model="socialsForm.pickup_address"
+                type="text"
+                required
+                placeholder="ул. Пушкина 2, магазин Medina_style"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none"
+              />
+              <p class="mt-1.5 text-[11px] text-stone-500 dark:text-stone-400">
+                Так адрес увидят клиенты:
+                <span class="font-medium text-stone-700 dark:text-stone-200">
+                  {{
+                    [
+                      socialsForm.pickup_city.trim() ? `г. ${socialsForm.pickup_city.trim()}` : '',
+                      socialsForm.pickup_postal_code.trim(),
+                      socialsForm.pickup_address.trim(),
+                    ]
+                      .filter(Boolean)
+                      .join(', ')
+                  }}
+                </span>
+              </p>
+            </div>
           </div>
 
-          <div>
-            <label class="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
-              TikTok (ссылка или @username)
-            </label>
-            <input
-              v-model="socialsForm.tiktok_url"
-              type="text"
-              placeholder="https://www.tiktok.com/@medina_moda или @medina_moda"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none"
-            />
-          </div>
+          <!-- Socials & WhatsApp Block -->
+          <div class="space-y-4">
+            <div>
+              <h3 class="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                Соцсети и WhatsApp
+              </h3>
+              <p class="text-[11px] text-stone-500 dark:text-stone-400">
+                Если поле заполнено — иконка автоматически появляется на сайте. Если очистить поле — иконка скроется.
+              </p>
+            </div>
 
-          <div>
-            <label class="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
-              WhatsApp (номер телефона или ссылка wa.me)
-            </label>
-            <input
-              v-model="socialsForm.whatsapp_phone"
-              type="text"
-              placeholder="+7 701 555 44 33"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none"
-            />
-            <p v-if="socialsForm.whatsapp_url" class="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
-              Ссылка на чат: <code class="font-mono">{{ socialsForm.whatsapp_url }}</code>
-            </p>
+            <div>
+              <label class="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                Instagram (ссылка или @username)
+              </label>
+              <input
+                v-model="socialsForm.instagram_url"
+                type="text"
+                placeholder="https://instagram.com/medina_moda или @medina_moda"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label class="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                TikTok (ссылка или @username)
+              </label>
+              <input
+                v-model="socialsForm.tiktok_url"
+                type="text"
+                placeholder="https://www.tiktok.com/@medina_moda или @medina_moda"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label class="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                WhatsApp (номер телефона или ссылка wa.me)
+              </label>
+              <input
+                v-model="socialsForm.whatsapp_phone"
+                type="text"
+                placeholder="+7 701 555 44 33"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-950 text-sm focus:ring-2 focus:ring-brand-500 focus:outline-none"
+              />
+              <p v-if="socialsForm.whatsapp_url" class="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
+                Ссылка на чат: <code class="font-mono">{{ socialsForm.whatsapp_url }}</code>
+              </p>
+            </div>
           </div>
 
           <button
@@ -1028,7 +1122,7 @@ onBeforeUnmount(() => {
           >
             <Loader2 v-if="socialsSaving" class="w-4 h-4 animate-spin" />
             <Save v-else class="w-4 h-4" />
-            <span>Сохранить соцсети</span>
+            <span>Сохранить настройки магазина</span>
           </button>
         </form>
       </section>

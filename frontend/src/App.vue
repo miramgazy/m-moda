@@ -45,7 +45,7 @@ watch(
         <div class="flex flex-col sm:flex-row items-center gap-1 sm:gap-2">
           <span class="font-serif font-semibold text-stone-800 dark:text-stone-200">MEDINA MODA (MMODA)</span>
           <span class="hidden sm:inline">•</span>
-          <span>г. Алматы, ул. Пушкина 2, магазин Medina_style</span>
+          <span>{{ catalogStore.formattedPickupAddress }}</span>
         </div>
         <div class="flex flex-col sm:flex-row items-center gap-3 sm:gap-4">
           <SocialLinks variant="compact" />

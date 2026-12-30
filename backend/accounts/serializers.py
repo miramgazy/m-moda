@@ -1,6 +1,6 @@
-from django.conf import settings
 from rest_framework import serializers
 
+from catalog.models import StoreSettings
 from .models import AdminTelegramLink, CustomerProfile
 
 
@@ -80,9 +80,10 @@ class ProfileUpdateSerializer(serializers.Serializer):
         address = attrs.get('delivery_address', '').strip()
 
         if delivery_type == CustomerProfile.DELIVERY_PICKUP:
-            attrs['delivery_city'] = city or settings.PICKUP_DEFAULT_CITY
-            attrs['delivery_postal_code'] = postal_code or settings.PICKUP_DEFAULT_POSTAL_CODE
-            attrs['delivery_address'] = address or settings.PICKUP_DEFAULT_ADDRESS
+            pickup = StoreSettings.get_pickup_address()
+            attrs['delivery_city'] = pickup['city']
+            attrs['delivery_postal_code'] = pickup['postal_code']
+            attrs['delivery_address'] = pickup['address']
         else:
             errors = {}
             if not city:

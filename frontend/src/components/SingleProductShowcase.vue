@@ -17,7 +17,10 @@ import {
 
 import ProductImage from '@/components/ProductImage.vue'
 import SocialLinks from '@/components/SocialLinks.vue'
+import { useCatalogStore } from '@/stores/catalog'
 import { formatPrice } from '@/utils/format'
+
+const catalogStore = useCatalogStore()
 
 const props = defineProps({
   product: { type: Object, required: true },
@@ -368,9 +371,12 @@ function submitAdd(openCartAfter = false) {
                 <Truck class="w-4 h-4 text-brand-600 dark:text-brand-400 shrink-0" />
                 <span>Доставка по всему Казахстану</span>
               </div>
-              <div class="flex items-center gap-2 p-2.5 rounded-xl bg-stone-50 dark:bg-stone-950">
+              <div
+                class="flex items-center gap-2 p-2.5 rounded-xl bg-stone-50 dark:bg-stone-950"
+                :title="catalogStore.formattedPickupAddress"
+              >
                 <MapPin class="w-4 h-4 text-brand-600 dark:text-brand-400 shrink-0" />
-                <span>Самовывоз в Алматы — 0 ₸</span>
+                <span>Самовывоз ({{ catalogStore.pickupAddress.city }}) — 0 ₸</span>
               </div>
               <div class="flex items-center gap-2 p-2.5 rounded-xl bg-stone-50 dark:bg-stone-950">
                 <Send class="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />

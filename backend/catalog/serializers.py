@@ -91,6 +91,9 @@ class StoreSettingsSerializer(serializers.ModelSerializer):
     class Meta:
         model = StoreSettings
         fields = [
+            'pickup_city',
+            'pickup_postal_code',
+            'pickup_address',
             'instagram_url',
             'tiktok_url',
             'whatsapp_phone',
@@ -98,3 +101,15 @@ class StoreSettingsSerializer(serializers.ModelSerializer):
             'updated_at',
         ]
         read_only_fields = ['whatsapp_url', 'updated_at']
+
+    def validate_pickup_city(self, value: str) -> str:
+        cleaned = (value or '').strip()
+        if not cleaned:
+            raise serializers.ValidationError('Укажите город самовывоза.')
+        return cleaned
+
+    def validate_pickup_address(self, value: str) -> str:
+        cleaned = (value or '').strip()
+        if not cleaned:
+            raise serializers.ValidationError('Укажите адрес заведения для самовывоза.')
+        return cleaned
