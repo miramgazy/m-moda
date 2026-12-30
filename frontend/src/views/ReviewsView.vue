@@ -583,7 +583,7 @@ onMounted(async () => {
           >
             <Loader2 v-if="submitting" class="w-4 h-4 animate-spin" />
             <Send v-else class="w-4 h-4" />
-            <span>{{ submitting ? 'Отправляем…' : 'Отправить отзыв на модерацию' }}</span>
+            <span>{{ submitting ? 'Отправляем…' : 'Отправить' }}</span>
           </button>
           <span class="text-xs text-stone-500 dark:text-stone-400">
             Отзыв будет опубликован сразу после проверки менеджером.
