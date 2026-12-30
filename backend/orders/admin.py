@@ -29,19 +29,29 @@ class OrderAdmin(ModelAdmin):
         'customer_name',
         'customer_phone',
         'status_badge',
+        'tracking_badge',
         'print_status_badge',
         'delivery_type',
         'total_amount_display',
         'created_at',
     )
     list_filter = ('status', 'is_printed', 'reprint_requested', 'delivery_type', 'created_at')
-    search_fields = ('order_number', 'customer_name', 'customer_phone', 'delivery_city', 'delivery_address')
+    search_fields = (
+        'order_number',
+        'tracking_number',
+        'customer_name',
+        'customer_phone',
+        'delivery_city',
+        'delivery_address',
+    )
     readonly_fields = (
         'order_number',
         'customer',
         'items_total',
         'delivery_cost',
         'total_amount',
+        'tracking_assigned_at',
+        'tracking_assigned_by',
         'printed_at',
         'print_error',
         'created_at',
@@ -71,6 +81,17 @@ class OrderAdmin(ModelAdmin):
             '<span style="color:{};font-weight:600;">{}</span>',
             color,
             obj.get_status_display(),
+        )
+
+    @admin.display(description='Трек-номер')
+    def tracking_badge(self, obj: Order):
+        if not obj.tracking_number:
+            return '—'
+        return format_html(
+            '<a href="{}" target="_blank" rel="noopener noreferrer" '
+            'style="color:#0284c7;font-weight:600;font-family:monospace;">{}</a>',
+            obj.tracking_url,
+            obj.tracking_number,
         )
 
     @admin.display(description='Печать')

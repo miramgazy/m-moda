@@ -20,7 +20,7 @@ class IsOnboardedCustomer(BasePermission):
 
 
 class IsSuperUser(BasePermission):
-    message = 'Только главный администратор (суперадмин) может управлять аккаунтами админ-панели.'
+    message = 'Доступ разрешён только главному администратору (суперадмину).'
 
     def has_permission(self, request, view) -> bool:
         user = request.user

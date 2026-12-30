@@ -1,5 +1,6 @@
 import uuid
 
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
@@ -47,6 +48,23 @@ class Order(models.Model):
     delivery_address = models.TextField('Адрес доставки', blank=True, default='')
     items_total = models.DecimalField('Сумма товаров (₸)', max_digits=10, decimal_places=2, default=0)
     total_amount = models.DecimalField('Итого к оплате (₸)', max_digits=10, decimal_places=2, default=0)
+    # Tracking number (Kazpost / post.kz)
+    tracking_number = models.CharField(
+        'Трек-номер',
+        max_length=100,
+        blank=True,
+        default='',
+        db_index=True,
+    )
+    tracking_assigned_at = models.DateTimeField('Трек присвоен', null=True, blank=True)
+    tracking_assigned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='tracked_orders',
+        verbose_name='Трек присвоил',
+    )
     # Print agent tracking (separate from business order status)
     is_printed = models.BooleanField('Распечатан', default=False, db_index=True)
     printed_at = models.DateTimeField('Время печати', null=True, blank=True)
@@ -63,6 +81,13 @@ class Order(models.Model):
 
     def __str__(self) -> str:
         return f'{self.order_number} — {self.customer_name} ({self.total_amount} ₸)'
+
+    @property
+    def tracking_url(self) -> str:
+        code = (self.tracking_number or '').strip()
+        if not code:
+            return ''
+        return f'https://post.kz/services/postal/{code}'
 
 
 class OrderItem(models.Model):

@@ -1,9 +1,21 @@
 from django.urls import path
 
+from .scanner_views import (
+    ScannerAssignTrackingView,
+    ScannerAuthView,
+    ScannerOrderLookupView,
+)
 from .views import AdminPrintAgentsListView, MyOrdersListView, OrderCreateView
 
 urlpatterns = [
     path('orders/', OrderCreateView.as_view(), name='order-create'),
     path('orders/my/', MyOrdersListView.as_view(), name='orders-my'),
     path('admin/print-agents/', AdminPrintAgentsListView.as_view(), name='admin-print-agents'),
+    path('scanner/auth/', ScannerAuthView.as_view(), name='scanner-auth'),
+    path('scanner/orders/<str:order_number>/', ScannerOrderLookupView.as_view(), name='scanner-order-lookup'),
+    path(
+        'scanner/orders/<str:order_number>/tracking/',
+        ScannerAssignTrackingView.as_view(),
+        name='scanner-assign-tracking',
+    ),
 ]

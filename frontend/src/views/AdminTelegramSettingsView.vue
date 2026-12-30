@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import {
   AlertCircle,
   Bot,
@@ -75,8 +75,10 @@ const form = reactive({
   is_active: true,
 })
 
-// Admin Users Management (superuser only)
+// Admin Users Management (superuser + sales managers)
 const canManageAdmins = ref(false)
+const canCreateSuperusers = ref(false)
+const isSuperuser = computed(() => Boolean(currentAdmin.value?.is_superuser))
 const adminUsers = ref([])
 const usersLoading = ref(false)
 const userFeedback = ref({ type: '', message: '' })
@@ -172,6 +174,7 @@ async function fetchAdminUsers() {
     const data = await adminApi.get('/admin/users/')
     currentAdmin.value = data.me || null
     canManageAdmins.value = Boolean(data.can_manage_admins)
+    canCreateSuperusers.value = Boolean(data.can_create_superusers)
     adminUsers.value = Array.isArray(data.users) ? data.users : []
   } catch (err) {
     if (err.status === 401 || err.status === 403) {
@@ -272,8 +275,16 @@ async function saveStoreSocials() {
 }
 
 async function loadAllAdminData() {
-  await Promise.all([fetchSettings(), fetchStoreSocials(), fetchAdminUsers(), fetchPrintAgents()])
-  startAgentsPolling()
+  await fetchAdminUsers()
+  if (!isLoggedIn.value) return
+
+  if (currentAdmin.value?.is_superuser) {
+    await Promise.all([fetchSettings(), fetchStoreSocials(), fetchPrintAgents()])
+    startAgentsPolling()
+  } else {
+    activeTab.value = 'users'
+    stopAgentsPolling()
+  }
 }
 
 async function handleAdminLogin() {
@@ -364,6 +375,7 @@ function logoutAdmin() {
   isLoggedIn.value = false
   currentAdmin.value = null
   canManageAdmins.value = false
+  canCreateSuperusers.value = false
   adminUsers.value = []
   testResult.value = null
   printAgents.value = []
@@ -455,7 +467,7 @@ async function createAdminUser() {
     createdCredentials.value = {
       username: created.username,
       password: rawPassword,
-      role: created.is_superuser ? 'Суперадмин' : 'Менеджер',
+      role: created.role_display || (created.is_superuser ? 'Суперадмин' : 'Менеджер продаж'),
     }
     newUserForm.username = ''
     newUserForm.email = ''
@@ -466,7 +478,7 @@ async function createAdminUser() {
     newUserForm.is_superuser = false
     userFeedback.value = {
       type: 'success',
-      message: `Аккаунт «${created.username}» создан! Он может входить в /admin/ и /admin/telegram.`,
+      message: `Аккаунт «${created.username}» (${createdCredentials.value.role}) создан!`,
     }
     await fetchAdminUsers()
   } catch (err) {
@@ -698,20 +710,20 @@ onBeforeUnmount(() => {
                     : 'bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300'
                 "
               >
-                {{ currentAdmin.is_superuser ? 'Суперадмин' : 'Менеджер' }}
+                {{ currentAdmin.role_display || (currentAdmin.is_superuser ? 'Суперадмин' : 'Менеджер продаж') }}
               </span>
             </div>
           </div>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
           <a
             href="/administrator/"
             target="_blank"
             rel="noopener noreferrer"
             class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-100 dark:hover:bg-stone-800"
           >
-            Django Admin (товары и заказы)
+            Django Admin (заказы, категории, товары)
             <ExternalLink class="w-3.5 h-3.5" />
           </a>
           <button
@@ -728,6 +740,7 @@ onBeforeUnmount(() => {
       <!-- Navigation Tabs (horizontally scrollable on mobile) -->
       <div class="flex flex-nowrap overflow-x-auto no-scrollbar gap-2 border-b border-stone-200 dark:border-stone-800 pb-3 -mx-1 px-1">
         <button
+          v-if="isSuperuser"
           type="button"
           class="shrink-0 inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-colors"
           :class="
@@ -742,6 +755,7 @@ onBeforeUnmount(() => {
         </button>
 
         <button
+          v-if="isSuperuser"
           type="button"
           class="shrink-0 inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-colors"
           :class="
@@ -766,7 +780,7 @@ onBeforeUnmount(() => {
           @click="activeTab = 'users'"
         >
           <Users class="w-4 h-4" />
-          Администраторы
+          {{ isSuperuser ? 'Администраторы и менеджеры' : 'Менеджеры продаж' }}
           <span
             v-if="adminUsers.length"
             class="px-1.5 py-0.5 rounded-full text-[11px] bg-white/20"
@@ -776,6 +790,7 @@ onBeforeUnmount(() => {
         </button>
 
         <button
+          v-if="isSuperuser"
           type="button"
           class="shrink-0 inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-colors"
           :class="
@@ -797,7 +812,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- TAB 1: TELEGRAM BOT -->
-      <section v-if="activeTab === 'telegram'" class="space-y-5">
+      <section v-if="activeTab === 'telegram' && isSuperuser" class="space-y-5">
         <div class="flex items-center justify-between flex-wrap gap-2">
           <div class="flex items-center gap-2 text-xs">
             <span
@@ -977,7 +992,7 @@ onBeforeUnmount(() => {
       </section>
 
       <!-- TAB 2: STORE PICKUP ADDRESS & SOCIALS -->
-      <section v-else-if="activeTab === 'socials'" class="space-y-5">
+      <section v-else-if="activeTab === 'socials' && isSuperuser" class="space-y-5">
         <div>
           <h2 class="font-serif text-lg font-semibold">Адрес самовывоза и соцсети</h2>
           <p class="text-xs text-stone-500 dark:text-stone-400">
@@ -1180,7 +1195,7 @@ onBeforeUnmount(() => {
           >
             <div class="flex items-center gap-2 font-semibold text-sm">
               <UserPlus class="w-4 h-4 text-brand-600 dark:text-brand-400" />
-              Создать новый аккаунт для админ-панели
+              {{ canCreateSuperusers ? 'Создать новый аккаунт для админ-панели' : 'Добавить нового менеджера продаж' }}
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1223,7 +1238,7 @@ onBeforeUnmount(() => {
               </div>
               <div class="sm:col-span-2">
                 <label class="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
-                  Telegram User ID (опционально — для входа в админ-панель через Telegram)
+                  Telegram User ID (для входа через Telegram и доступа к сканеру /scanner в боте)
                 </label>
                 <input
                   v-model="newUserForm.telegram_user_id"
@@ -1259,17 +1274,23 @@ onBeforeUnmount(() => {
               </button>
             </div>
 
-            <label class="flex items-start gap-2.5 text-xs text-stone-600 dark:text-stone-300 cursor-pointer select-none">
+            <label
+              v-if="canCreateSuperusers"
+              class="flex items-start gap-2.5 text-xs text-stone-600 dark:text-stone-300 cursor-pointer select-none"
+            >
               <input
                 v-model="newUserForm.is_superuser"
                 type="checkbox"
                 class="mt-0.5 w-4 h-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500"
               />
               <span>
-                <strong>Выдать права Суперадмина</strong> (сможет также создавать и удалять других администраторов).
-                Без галочки создаётся <strong>Менеджер</strong> с полным доступом к товарам, заказам, клиентам и настройкам Telegram-бота.
+                <strong>Выдать права Суперадмина</strong> (полный доступ ко всем настройкам бота, соцсетям, агентам печати и удалению аккаунтов).
+                Без галочки создаётся <strong>Менеджер продаж</strong> (заказы, категории, товары, добавление менеджеров и доступ к Telegram-сканеру).
               </span>
             </label>
+            <p v-else class="text-xs text-stone-500 dark:text-stone-400">
+              Новый сотрудник получит роль <strong>Менеджер продаж</strong>: просмотр и обработка заказов, категории, товары, добавление других менеджеров и доступ к Telegram-сканеру (при указании Telegram ID).
+            </p>
 
             <button
               type="submit"
@@ -1313,7 +1334,7 @@ onBeforeUnmount(() => {
                           : 'bg-sky-100 dark:bg-sky-900/40 text-sky-700 dark:text-sky-300'
                       "
                     >
-                      {{ u.is_superuser ? 'Суперадмин' : 'Менеджер' }}
+                      {{ u.role_display || (u.is_superuser ? 'Суперадмин' : 'Менеджер продаж') }}
                     </span>
                     <span
                       class="px-2 py-0.5 rounded-full text-[11px] font-medium"
@@ -1348,11 +1369,12 @@ onBeforeUnmount(() => {
                   </button>
                   <template v-if="!currentAdmin || u.id !== currentAdmin.id">
                     <button
+                      v-if="canCreateSuperusers"
                       type="button"
                       class="px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 font-medium"
                       @click="toggleUserRole(u)"
                     >
-                      {{ u.is_superuser ? 'Сделать менеджером' : 'Сделать суперадмином' }}
+                      {{ u.is_superuser ? 'Сделать менеджером продаж' : 'Сделать суперадмином' }}
                     </button>
                     <button
                       type="button"
@@ -1362,6 +1384,7 @@ onBeforeUnmount(() => {
                       {{ u.is_active ? 'Заблокировать' : 'Активировать' }}
                     </button>
                     <button
+                      v-if="canCreateSuperusers"
                       type="button"
                       class="p-1.5 rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
                       title="Удалить"
@@ -1377,8 +1400,8 @@ onBeforeUnmount(() => {
         </template>
       </section>
 
-      <!-- TAB 3: PRINT AGENTS -->
-      <section v-else-if="activeTab === 'printers'" class="space-y-4">
+      <!-- TAB 4: PRINT AGENTS -->
+      <section v-else-if="activeTab === 'printers' && isSuperuser" class="space-y-4">
         <div class="flex items-center justify-between gap-2">
           <div>
             <h2 class="font-serif text-lg font-semibold">Агенты печати накладных</h2>

@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
+from accounts.permissions import IsSuperUser
 from .models import Category, DeliverySetting, Product, StoreSettings
 from .serializers import (
     CategorySerializer,
@@ -177,7 +178,7 @@ class PublicStoreSettingsView(APIView):
 
 class AdminStoreSettingsView(APIView):
     authentication_classes = [JWTAuthentication]
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdminUser, IsSuperUser]
 
     def get(self, request):
         settings_obj = StoreSettings.get_solo()

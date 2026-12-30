@@ -5,7 +5,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from accounts.authentication import CustomerJWTAuthentication
-from accounts.permissions import IsAuthenticatedCustomer, IsOnboardedCustomer
+from accounts.permissions import IsAuthenticatedCustomer, IsOnboardedCustomer, IsSuperUser
 
 from .models import Order, PrintAgent
 from .serializers import CreateOrderSerializer, OrderSerializer, PrintAgentSerializer
@@ -38,7 +38,7 @@ class MyOrdersListView(APIView):
 
 class AdminPrintAgentsListView(APIView):
     authentication_classes = [JWTAuthentication]
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdminUser, IsSuperUser]
 
     def get(self, request):
         agents = PrintAgent.objects.all().order_by('-last_heartbeat_at', 'name')

@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model, login, logout
-from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group, Permission
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAdminUser
@@ -10,21 +11,53 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import AdminTelegramLink, TelegramAuthSession
-from .permissions import IsSuperUser
 from .serializers import TelegramExchangeSerializer
 
 User = get_user_model()
 
-MANAGER_APP_LABELS = ('catalog', 'orders', 'accounts', 'telegram_bot')
+SALES_MANAGER_GROUP_NAME = 'Менеджер продаж'
+
+# Exact least-privilege Django Admin permissions for Sales Managers:
+# - Orders: view + change (status, tracking, reprint; no delete) + view order items
+# - Categories: view + add + change + delete
+# - Products & Gallery: view + add + change + delete
+SALES_MANAGER_PERMS = (
+    ('orders', 'view_order'),
+    ('orders', 'change_order'),
+    ('orders', 'view_orderitem'),
+    ('catalog', 'view_category'),
+    ('catalog', 'add_category'),
+    ('catalog', 'change_category'),
+    ('catalog', 'delete_category'),
+    ('catalog', 'view_product'),
+    ('catalog', 'add_product'),
+    ('catalog', 'change_product'),
+    ('catalog', 'delete_product'),
+    ('catalog', 'view_productgalleryimage'),
+    ('catalog', 'add_productgalleryimage'),
+    ('catalog', 'change_productgalleryimage'),
+    ('catalog', 'delete_productgalleryimage'),
+)
+
+
+def get_or_sync_sales_manager_group() -> Group:
+    group, _ = Group.objects.get_or_create(name=SALES_MANAGER_GROUP_NAME)
+    query = Q()
+    for app_label, codename in SALES_MANAGER_PERMS:
+        query |= Q(content_type__app_label=app_label, codename=codename)
+    perms = Permission.objects.filter(query)
+    group.permissions.set(perms)
+    return group
 
 
 def assign_manager_permissions(user) -> None:
     """
-    Grants a staff manager full Django Admin access to shop apps
-    (catalog, orders, accounts, telegram_bot) without auth.User management rights.
+    Assigns the 'Менеджер продаж' group with scoped permissions
+    (orders, categories, products) and clears excess direct permissions.
     """
-    perms = Permission.objects.filter(content_type__app_label__in=MANAGER_APP_LABELS)
-    user.user_permissions.set(perms)
+    group = get_or_sync_sales_manager_group()
+    user.groups.set([group])
+    user.user_permissions.clear()
 
 
 def serialize_admin_user(user) -> dict:
@@ -38,7 +71,8 @@ def serialize_admin_user(user) -> dict:
         'is_staff': user.is_staff,
         'is_superuser': user.is_superuser,
         'is_active': user.is_active,
-        'role': 'superuser' if user.is_superuser else 'manager',
+        'role': 'superuser' if user.is_superuser else 'sales_manager',
+        'role_display': 'Суперадмин' if user.is_superuser else SALES_MANAGER_GROUP_NAME,
         'telegram_user_id': link.telegram_user_id if link else None,
         'date_joined': user.date_joined.isoformat() if user.date_joined else None,
         'last_login': user.last_login.isoformat() if user.last_login else None,
@@ -228,33 +262,38 @@ class AdminTelegramExchangeView(APIView):
 
 class AdminUsersListCreateView(APIView):
     authentication_classes = [JWTAuthentication]
-
-    def get_permissions(self):
-        if self.request.method == 'POST':
-            return [IsAdminUser(), IsSuperUser()]
-        return [IsAdminUser()]
+    permission_classes = [IsAdminUser]
 
     def get(self, request):
-        if not request.user.is_superuser:
+        if request.user.is_superuser:
+            staff_users = (
+                User.objects.filter(is_staff=True)
+                .select_related('telegram_link')
+                .order_by('-is_superuser', 'date_joined', 'username')
+            )
             return Response(
                 {
                     'me': serialize_admin_user(request.user),
-                    'can_manage_admins': False,
-                    'users': [],
+                    'can_manage_admins': True,
+                    'can_create_superusers': True,
+                    'users': [serialize_admin_user(u) for u in staff_users],
                 },
                 status=status.HTTP_200_OK,
             )
 
-        staff_users = (
-            User.objects.filter(is_staff=True)
+        # Sales Managers can view and add other Sales Managers (but cannot see/edit superusers)
+        assign_manager_permissions(request.user)
+        managers = (
+            User.objects.filter(is_staff=True, is_superuser=False)
             .select_related('telegram_link')
-            .order_by('-is_superuser', 'date_joined', 'username')
+            .order_by('date_joined', 'username')
         )
         return Response(
             {
                 'me': serialize_admin_user(request.user),
                 'can_manage_admins': True,
-                'users': [serialize_admin_user(u) for u in staff_users],
+                'can_create_superusers': False,
+                'users': [serialize_admin_user(u) for u in managers],
             },
             status=status.HTTP_200_OK,
         )
@@ -265,6 +304,12 @@ class AdminUsersListCreateView(APIView):
         data = serializer.validated_data
 
         is_superuser = data['is_superuser']
+        if is_superuser and not request.user.is_superuser:
+            return Response(
+                {'detail': 'Менеджер продаж может создавать только других менеджеров продаж.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         if is_superuser:
             user = User.objects.create_superuser(
                 username=data['username'],
@@ -293,16 +338,28 @@ class AdminUsersListCreateView(APIView):
 
 class AdminUserDetailView(APIView):
     authentication_classes = [JWTAuthentication]
-    permission_classes = [IsAdminUser, IsSuperUser]
+    permission_classes = [IsAdminUser]
 
     def patch(self, request, pk):
         target = User.objects.filter(pk=pk, is_staff=True).first()
         if target is None:
-            return Response({'detail': 'Администратор не найден.'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'detail': 'Аккаунт не найден.'}, status=status.HTTP_404_NOT_FOUND)
+
+        if not request.user.is_superuser and target.is_superuser:
+            return Response(
+                {'detail': 'Менеджер продаж не может изменять аккаунт суперадмина.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         serializer = AdminUserUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+
+        if not request.user.is_superuser and data.get('is_superuser') is True:
+            return Response(
+                {'detail': 'Менеджер продаж не может назначать права суперадмина.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         if target.pk == request.user.pk:
             if data.get('is_active') is False:
@@ -324,7 +381,7 @@ class AdminUserDetailView(APIView):
             )
             if conflict:
                 return Response(
-                    {'detail': 'Этот Telegram ID уже привязан к другому администратору.'},
+                    {'detail': 'Этот Telegram ID уже привязан к другому сотруднику.'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -336,7 +393,7 @@ class AdminUserDetailView(APIView):
             target.last_name = data['last_name'].strip()
         if 'is_active' in data:
             target.is_active = data['is_active']
-        if 'is_superuser' in data:
+        if 'is_superuser' in data and request.user.is_superuser:
             target.is_superuser = data['is_superuser']
             target.is_staff = True
         if data.get('password'):
@@ -346,6 +403,8 @@ class AdminUserDetailView(APIView):
 
         if not target.is_superuser:
             assign_manager_permissions(target)
+        else:
+            target.groups.clear()
 
         if 'telegram_user_id' in data:
             _sync_telegram_link(target, data['telegram_user_id'])
@@ -353,9 +412,15 @@ class AdminUserDetailView(APIView):
         return Response(serialize_admin_user(target), status=status.HTTP_200_OK)
 
     def delete(self, request, pk):
+        if not request.user.is_superuser:
+            return Response(
+                {'detail': 'Удалять аккаунты может только суперадмин.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         target = User.objects.filter(pk=pk, is_staff=True).first()
         if target is None:
-            return Response({'detail': 'Администратор не найден.'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'detail': 'Аккаунт не найден.'}, status=status.HTTP_404_NOT_FOUND)
 
         if target.pk == request.user.pk:
             return Response(

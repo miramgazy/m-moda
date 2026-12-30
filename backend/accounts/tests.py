@@ -437,34 +437,69 @@ class AdminTelegramSettingsTests(APITestCase):
         self.assertFalse(create_resp.data['is_superuser'])
         manager_id = create_resp.data['id']
 
-        # Manager should have shop permissions in Django Admin (e.g. change_telegrambotsettings, view_order)
+        # Sales Manager should have scoped Django Admin permissions:
+        # orders (view/change, no delete), categories, products — NO telegram_bot / auth / print_agents
         manager_user = User.objects.get(pk=manager_id)
-        self.assertTrue(manager_user.has_perm('telegram_bot.change_telegrambotsettings'))
         self.assertTrue(manager_user.has_perm('orders.view_order'))
+        self.assertTrue(manager_user.has_perm('orders.change_order'))
+        self.assertFalse(manager_user.has_perm('orders.delete_order'))
+        self.assertTrue(manager_user.has_perm('catalog.add_category'))
+        self.assertTrue(manager_user.has_perm('catalog.change_product'))
+        self.assertFalse(manager_user.has_perm('telegram_bot.change_telegrambotsettings'))
+        self.assertFalse(manager_user.has_perm('catalog.change_storesettings'))
+        self.assertFalse(manager_user.has_perm('orders.view_printagent'))
         self.assertFalse(manager_user.has_perm('auth.add_user'))
 
         # Superuser cannot delete themselves
         self_del = self.client.delete(reverse('admin-users-detail', args=[self.staff_user.id]))
         self.assertEqual(self_del.status_code, 400)
 
-        # Login as created manager: can access Telegram settings, CANNOT create new admin users
+        # Login as Sales Manager:
+        # - CANNOT access Telegram bot settings, Store settings, or Print Agents (403)
+        # - CAN create another Sales Manager (201)
+        # - CANNOT create or edit a Superuser (403)
         mgr_login = self.client.post(
             reverse('admin-auth-login'),
             {'username': 'manager_anna', 'password': 'ManagerPassword123'},
             format='json',
         )
         self.assertEqual(mgr_login.status_code, 200)
+        self.assertEqual(mgr_login.data['user']['role'], 'sales_manager')
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {mgr_login.data["access"]}')
 
-        tg_get = self.client.get(reverse('admin-telegram-settings'))
-        self.assertEqual(tg_get.status_code, 200)
+        self.assertEqual(self.client.get(reverse('admin-telegram-settings')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('admin-store-settings')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('admin-print-agents')).status_code, 403)
 
-        mgr_create_attempt = self.client.post(
+        # Can create another Sales Manager
+        mgr_create_ok = self.client.post(
             reverse('admin-users-list-create'),
-            {'username': 'unauthorized_admin', 'password': 'Password12345'},
+            {
+                'username': 'manager_dana',
+                'password': 'Password12345',
+                'telegram_user_id': 910002,
+                'is_superuser': False,
+            },
             format='json',
         )
-        self.assertEqual(mgr_create_attempt.status_code, 403)
+        self.assertEqual(mgr_create_ok.status_code, 201)
+        self.assertEqual(mgr_create_ok.data['role'], 'sales_manager')
+
+        # Cannot create a superuser or modify superuser
+        mgr_create_super = self.client.post(
+            reverse('admin-users-list-create'),
+            {'username': 'unauthorized_super', 'password': 'Password12345', 'is_superuser': True},
+            format='json',
+        )
+        self.assertEqual(mgr_create_super.status_code, 403)
+        self.assertEqual(
+            self.client.patch(
+                reverse('admin-users-detail', args=[self.staff_user.id]),
+                {'is_active': False},
+                format='json',
+            ).status_code,
+            403,
+        )
 
         # Superuser can update and delete the manager account
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {super_access}')

@@ -358,6 +358,26 @@ function statusBadgeClass(status) {
               </div>
             </div>
 
+            <div
+              v-if="order.tracking_number"
+              class="p-3 rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200/80 dark:border-sky-900 flex flex-wrap items-center justify-between gap-2 text-xs"
+            >
+              <div>
+                <span class="text-stone-600 dark:text-stone-400">Трек-номер:</span>
+                <span class="ml-1.5 font-mono font-semibold text-stone-900 dark:text-stone-100">
+                  {{ order.tracking_number }}
+                </span>
+              </div>
+              <a
+                :href="order.tracking_url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold transition-colors"
+              >
+                Отследить на post.kz →
+              </a>
+            </div>
+
             <div class="pt-3 border-t border-stone-200 dark:border-stone-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-stone-500 dark:text-stone-400">
               <div>
                 <span class="font-medium text-stone-700 dark:text-stone-300">

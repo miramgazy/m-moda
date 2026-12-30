@@ -327,15 +327,15 @@ class CatalogDeliveryAndOrdersTests(APITestCase):
         self.assertEqual(stale_agent.effective_status, PrintAgent.STATUS_OFFLINE)
         self.assertFalse(offline_agent.is_online)
 
-        # Admin API requires staff JWT
+        # Admin API requires superuser JWT
         url = reverse('admin-print-agents')
         self.assertEqual(self.client.get(url).status_code, 401)
 
         User = get_user_model()
-        staff = User.objects.create_user(
+        User.objects.create_superuser(
             username='print_admin',
+            email='print@medinamoda.kz',
             password='strongpassword123',
-            is_staff=True,
         )
         login_resp = self.client.post(
             reverse('admin-auth-login'),
@@ -368,7 +368,11 @@ class CatalogDeliveryAndOrdersTests(APITestCase):
         self.assertEqual(self.client.put(admin_url, {'instagram_url': '@mmoda'}, format='json').status_code, 401)
 
         User = get_user_model()
-        User.objects.create_user(username='social_admin', password='strongpassword123', is_staff=True)
+        User.objects.create_superuser(
+            username='social_admin',
+            email='social@medinamoda.kz',
+            password='strongpassword123',
+        )
         login_resp = self.client.post(
             reverse('admin-auth-login'),
             {'username': 'social_admin', 'password': 'strongpassword123'},
@@ -425,4 +429,138 @@ class CatalogDeliveryAndOrdersTests(APITestCase):
         self.assertEqual(order_resp.data['delivery_city'], 'Астана')
         self.assertEqual(order_resp.data['delivery_postal_code'], '010000')
         self.assertEqual(order_resp.data['delivery_address'], 'пр. Мангилик Ел 20, бутик MEDINA')
+
+    @patch('telegram_bot.client.TelegramClient.send_message')
+    def test_scanner_auth_bot_command_and_tracking_assignment(self, mock_send):
+        import hashlib
+        import hmac
+        import json
+        import time
+        from urllib.parse import urlencode
+        from django.contrib.auth import get_user_model
+        from accounts.models import AdminTelegramLink
+        from telegram_bot.handler import TelegramBotHandler
+
+        def build_signed_init_data(tg_user_id: int, bot_token: str) -> str:
+            params = {
+                'auth_date': str(int(time.time())),
+                'query_id': 'AAHdF6IQAAAAAN0XohDhrOrc',
+                'user': json.dumps({'id': tg_user_id, 'first_name': 'Manager'}, separators=(',', ':')),
+            }
+            data_check_string = '\n'.join(f'{k}={params[k]}' for k in sorted(params.keys()))
+            secret_key = hmac.new(b'WebAppData', bot_token.encode('utf-8'), hashlib.sha256).digest()
+            params['hash'] = hmac.new(
+                secret_key, data_check_string.encode('utf-8'), hashlib.sha256
+            ).hexdigest()
+            return urlencode(params)
+
+        self.bot_settings.public_base_url = 'https://catalog.medinamoda.kz'
+        self.bot_settings.save()
+
+        User = get_user_model()
+        manager = User.objects.create_user(
+            username='sales_mgr_1',
+            password='ManagerPassword123',
+            is_staff=True,
+            is_superuser=False,
+        )
+        AdminTelegramLink.objects.create(user=manager, telegram_user_id=950001)
+
+        # 1. Bot /scanner command: denied for regular customer, allowed with web_app button for manager
+        handler = TelegramBotHandler(self.bot_settings)
+        handler.handle_update(
+            {
+                'message': {
+                    'chat': {'id': 400001},
+                    'from': {'id': 400001},
+                    'text': '/scanner',
+                }
+            }
+        )
+        self.assertIn('Доступ запрещён', mock_send.call_args.kwargs['text'])
+        self.assertIsNone(mock_send.call_args.kwargs.get('reply_markup'))
+
+        mock_send.reset_mock()
+        handler.handle_update(
+            {
+                'message': {
+                    'chat': {'id': 950001},
+                    'from': {'id': 950001},
+                    'text': '/scanner',
+                }
+            }
+        )
+        kb = mock_send.call_args.kwargs['reply_markup']['inline_keyboard']
+        self.assertEqual(kb[0][0]['web_app']['url'], 'https://catalog.medinamoda.kz/scanner/')
+
+        # 2. Scanner auth endpoint rejects forged initData and non-manager Telegram IDs
+        auth_url = reverse('scanner-auth')
+        self.assertEqual(
+            self.client.post(auth_url, {'init_data': 'user=%7B%22id%22%3A950001%7D&hash=bad'}, format='json').status_code,
+            403,
+        )
+        customer_init = build_signed_init_data(400001, self.bot_settings.bot_token)
+        self.assertEqual(
+            self.client.post(auth_url, {'init_data': customer_init}, format='json').status_code,
+            403,
+        )
+
+        # 3. Valid signed initData for Sales Manager returns JWT
+        mgr_init = build_signed_init_data(950001, self.bot_settings.bot_token)
+        auth_resp = self.client.post(auth_url, {'init_data': mgr_init}, format='json')
+        self.assertEqual(auth_resp.status_code, 200)
+        scanner_token = auth_resp.data['access']
+        self.assertEqual(auth_resp.data['user']['role'], 'sales_manager')
+
+        # 4. Create an order and run 2-step scanner flow
+        order = Order.objects.create(
+            order_number='MM-20261230-SCAN',
+            customer=self.customer,
+            customer_name='Динара Касымова',
+            customer_phone='+77015556677',
+            status=Order.STATUS_NEW,
+            delivery_type='mail',
+            delivery_city='Алматы',
+            delivery_address='ул. Абая 10',
+            items_total=Decimal('25000.00'),
+            total_amount=Decimal('26500.00'),
+        )
+
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {scanner_token}')
+        lookup = self.client.get(reverse('scanner-order-lookup', args=['MM-20261230-SCAN']))
+        self.assertEqual(lookup.status_code, 200)
+        self.assertEqual(lookup.data['customer_name'], 'Динара Касымова')
+
+        # Accidentally scanning order number as tracking code is rejected
+        bad_track = self.client.post(
+            reverse('scanner-assign-tracking', args=['MM-20261230-SCAN']),
+            {'tracking_number': 'MM-20261230-SCAN'},
+            format='json',
+        )
+        self.assertEqual(bad_track.status_code, 400)
+
+        # Assign real Kazpost tracking code -> status becomes shipped & customer receives post.kz link
+        mock_send.reset_mock()
+        ok_track = self.client.post(
+            reverse('scanner-assign-tracking', args=['MM-20261230-SCAN']),
+            {'tracking_number': 'ap083440484kz'},
+            format='json',
+        )
+        self.assertEqual(ok_track.status_code, 200)
+        self.assertEqual(ok_track.data['tracking_number'], 'AP083440484KZ')
+        self.assertEqual(
+            ok_track.data['tracking_url'],
+            'https://post.kz/services/postal/AP083440484KZ',
+        )
+        self.assertEqual(ok_track.data['status'], Order.STATUS_SHIPPED)
+        self.assertTrue(ok_track.data['telegram_notified'])
+
+        mock_send.assert_called_once()
+        notify_kwargs = mock_send.call_args.kwargs
+        self.assertEqual(notify_kwargs['chat_id'], 400001)
+        self.assertIn('https://post.kz/services/postal/AP083440484KZ', notify_kwargs['text'])
+        self.assertEqual(
+            notify_kwargs['reply_markup']['inline_keyboard'][0][0]['url'],
+            'https://post.kz/services/postal/AP083440484KZ',
+        )
 

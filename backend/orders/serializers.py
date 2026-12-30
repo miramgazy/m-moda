@@ -50,6 +50,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
 class OrderSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
+    tracking_url = serializers.ReadOnlyField()
 
     class Meta:
         model = Order
@@ -67,6 +68,9 @@ class OrderSerializer(serializers.ModelSerializer):
             'delivery_address',
             'items_total',
             'total_amount',
+            'tracking_number',
+            'tracking_url',
+            'tracking_assigned_at',
             'is_printed',
             'printed_at',
             'reprint_requested',

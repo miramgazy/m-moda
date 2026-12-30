@@ -9,6 +9,9 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from accounts.admin_users_views import assign_manager_permissions, serialize_admin_user
+from accounts.permissions import IsSuperUser
+
 from .client import TelegramAPIError, TelegramClient
 from .handler import TelegramBotHandler
 from .models import TelegramBotSettings
@@ -95,6 +98,9 @@ class AdminAuthLoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
+        if not user.is_superuser:
+            assign_manager_permissions(user)
+
         login(request, user, backend='django.contrib.auth.backends.ModelBackend')
         refresh = RefreshToken.for_user(user)
         refresh['role'] = 'admin'
@@ -102,12 +108,7 @@ class AdminAuthLoginView(APIView):
             {
                 'access': str(refresh.access_token),
                 'refresh': str(refresh),
-                'user': {
-                    'id': user.id,
-                    'username': user.username,
-                    'email': user.email,
-                    'is_superuser': user.is_superuser,
-                },
+                'user': serialize_admin_user(user),
             },
             status=status.HTTP_200_OK,
         )
@@ -115,7 +116,7 @@ class AdminAuthLoginView(APIView):
 
 class AdminTelegramSettingsView(APIView):
     authentication_classes = [JWTAuthentication]
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdminUser, IsSuperUser]
 
     def get(self, request):
         bot_settings = TelegramBotSettings.get_solo()
@@ -208,7 +209,7 @@ class AdminTelegramSettingsView(APIView):
 
 class AdminTelegramTestView(APIView):
     authentication_classes = [JWTAuthentication]
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdminUser, IsSuperUser]
 
     def post(self, request):
         bot_settings = TelegramBotSettings.get_solo()
