@@ -85,7 +85,16 @@ function startPolling() {
 
       if (res.status === 'verified') {
         finishAuthenticatedRedirect()
-      } else if (res.status === 'expired' || res.status === 'consumed') {
+      } else if (res.status === 'consumed') {
+        // Check if another tab already completed login and saved tokens in localStorage
+        await authStore.fetchMe()
+        if (authStore.isAuthenticated) {
+          finishAuthenticatedRedirect()
+          return
+        }
+        stopTimers()
+        state.value = 'expired'
+      } else if (res.status === 'expired') {
         stopTimers()
         state.value = 'expired'
       }

@@ -15,7 +15,7 @@ export const useAuthStore = defineStore('auth', () => {
   const loading = ref(false)
 
   const pendingCartItem = ref(loadPendingCartItem())
-  const returnTo = ref(sessionStorage.getItem(RETURN_TO_KEY) || '')
+  const returnTo = ref(localStorage.getItem(RETURN_TO_KEY) || sessionStorage.getItem(RETURN_TO_KEY) || '')
 
   const isAuthenticated = computed(() => Boolean(accessToken.value && user.value))
   const isOnboarded = computed(() => Boolean(user.value?.onboarding_completed))
@@ -29,7 +29,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   function loadPendingCartItem() {
     try {
-      const raw = sessionStorage.getItem(PENDING_CART_KEY)
+      const raw = localStorage.getItem(PENDING_CART_KEY) || sessionStorage.getItem(PENDING_CART_KEY)
       return raw ? JSON.parse(raw) : null
     } catch {
       return null
@@ -54,8 +54,9 @@ export const useAuthStore = defineStore('auth', () => {
   function setPendingCartItem(item) {
     pendingCartItem.value = item
     if (item) {
-      sessionStorage.setItem(PENDING_CART_KEY, JSON.stringify(item))
+      localStorage.setItem(PENDING_CART_KEY, JSON.stringify(item))
     } else {
+      localStorage.removeItem(PENDING_CART_KEY)
       sessionStorage.removeItem(PENDING_CART_KEY)
     }
   }
@@ -63,8 +64,9 @@ export const useAuthStore = defineStore('auth', () => {
   function setReturnTo(path) {
     returnTo.value = path || ''
     if (path) {
-      sessionStorage.setItem(RETURN_TO_KEY, path)
+      localStorage.setItem(RETURN_TO_KEY, path)
     } else {
+      localStorage.removeItem(RETURN_TO_KEY)
       sessionStorage.removeItem(RETURN_TO_KEY)
     }
   }

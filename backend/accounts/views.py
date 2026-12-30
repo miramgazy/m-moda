@@ -27,9 +27,49 @@ from .serializers import (
 User = get_user_model()
 
 
+def _issue_session_auth_payload(request, session: TelegramAuthSession) -> tuple[dict, int]:
+    profile = None
+    if session.telegram_user_id is not None:
+        profile = CustomerProfile.objects.filter(
+            telegram_user_id=session.telegram_user_id
+        ).first()
+    if profile is None and session.phone:
+        profile = CustomerProfile.objects.filter(phone=session.phone).first()
+    if profile is None:
+        return {
+            'status': 'error',
+            'detail': 'Профиль клиента не найден для подтверждённой сессии.',
+        }, status.HTTP_400_BAD_REQUEST
+
+    profile.last_login_at = timezone.now()
+    profile.save(update_fields=['last_login_at', 'updated_at'])
+
+    tokens = generate_customer_tokens(profile)
+    response_payload = {
+        'status': TelegramAuthSession.STATUS_VERIFIED,
+        'access': tokens['access'],
+        'refresh': tokens['refresh'],
+        'profile': CustomerProfileSerializer(profile).data,
+    }
+
+    # If this Telegram ID is also linked to an active Django admin/manager,
+    # grant seamless admin JWT + Django Admin session cookie too.
+    staff_user = find_admin_by_telegram_id(profile.telegram_user_id)
+    if staff_user is not None:
+        staff_user.last_login = timezone.now()
+        staff_user.save(update_fields=['last_login'])
+        login(request, staff_user, backend='django.contrib.auth.backends.ModelBackend')
+        admin_tokens = generate_admin_tokens(staff_user)
+        response_payload['admin_access'] = admin_tokens['access']
+        response_payload['admin_refresh'] = admin_tokens['refresh']
+        response_payload['admin_user'] = serialize_admin_user(staff_user)
+
+    return response_payload, status.HTTP_200_OK
+
+
 def _consume_verified_session(request, token: str) -> tuple[dict, int]:
     """
-    Checks a TelegramAuthSession and atomically consumes it if verified.
+    Checks a TelegramAuthSession by polling session_token and atomically consumes it if verified.
     Returns (response_payload, http_status).
     """
     with transaction.atomic():
@@ -65,51 +105,72 @@ def _consume_verified_session(request, token: str) -> tuple[dict, int]:
                     'detail': 'Время сессии входа истекло. Попробуйте снова.',
                 }, status.HTTP_200_OK
 
-            profile = None
-            if session.telegram_user_id is not None:
-                profile = CustomerProfile.objects.filter(
-                    telegram_user_id=session.telegram_user_id
-                ).first()
-            if profile is None and session.phone:
-                profile = CustomerProfile.objects.filter(phone=session.phone).first()
-            if profile is None:
-                return {
-                    'status': 'error',
-                    'detail': 'Профиль клиента не найден для подтверждённой сессии.',
-                }, status.HTTP_400_BAD_REQUEST
-
-            session.status = TelegramAuthSession.STATUS_CONSUMED
-            session.save(update_fields=['status'])
-
-            profile.last_login_at = timezone.now()
-            profile.save(update_fields=['last_login_at', 'updated_at'])
-
-            tokens = generate_customer_tokens(profile)
-            response_payload = {
-                'status': TelegramAuthSession.STATUS_VERIFIED,
-                'access': tokens['access'],
-                'refresh': tokens['refresh'],
-                'profile': CustomerProfileSerializer(profile).data,
-            }
-
-            # If this Telegram ID is also linked to an active Django admin/manager,
-            # grant seamless admin JWT + Django Admin session cookie too.
-            staff_user = find_admin_by_telegram_id(profile.telegram_user_id)
-            if staff_user is not None:
-                staff_user.last_login = timezone.now()
-                staff_user.save(update_fields=['last_login'])
-                login(request, staff_user, backend='django.contrib.auth.backends.ModelBackend')
-                admin_tokens = generate_admin_tokens(staff_user)
-                response_payload['admin_access'] = admin_tokens['access']
-                response_payload['admin_refresh'] = admin_tokens['refresh']
-                response_payload['admin_user'] = serialize_admin_user(staff_user)
-
-            return response_payload, status.HTTP_200_OK
+            response_payload, http_status = _issue_session_auth_payload(request, session)
+            if http_status == status.HTTP_200_OK:
+                session.status = TelegramAuthSession.STATUS_CONSUMED
+                session.save(update_fields=['status'])
+            return response_payload, http_status
 
         return {
             'status': session.status,
             'expires_at': session.expires_at.isoformat(),
         }, status.HTTP_200_OK
+
+
+def _exchange_callback_session(request, token: str) -> tuple[dict, int]:
+    """
+    Exchanges a one-time callback_token from the Telegram "Return to store" button.
+    Works independently of background browser polling so clicking the button in Telegram
+    always logs the user in seamlessly, even if the original tab already polled.
+    Falls back to session_token consumption for backwards compatibility.
+    """
+    with transaction.atomic():
+        session = (
+            TelegramAuthSession.objects.select_for_update()
+            .filter(callback_token=token)
+            .first()
+        )
+        if session is not None:
+            if session.callback_consumed_at is not None:
+                return {
+                    'status': TelegramAuthSession.STATUS_CONSUMED,
+                    'detail': 'Ссылка для входа уже использована.',
+                }, status.HTTP_400_BAD_REQUEST
+
+            if session.is_expired:
+                if session.status not in (
+                    TelegramAuthSession.STATUS_CONSUMED,
+                    TelegramAuthSession.STATUS_EXPIRED,
+                ):
+                    session.status = TelegramAuthSession.STATUS_EXPIRED
+                    session.save(update_fields=['status'])
+                return {
+                    'status': TelegramAuthSession.STATUS_EXPIRED,
+                    'detail': 'Время ссылки для входа истекло. Попробуйте войти снова.',
+                }, status.HTTP_400_BAD_REQUEST
+
+            if session.status not in (
+                TelegramAuthSession.STATUS_VERIFIED,
+                TelegramAuthSession.STATUS_CONSUMED,
+            ):
+                return {
+                    'status': session.status,
+                    'detail': 'Авторизация ещё не подтверждена. Поделитесь контактом в боте.',
+                }, status.HTTP_400_BAD_REQUEST
+
+            response_payload, http_status = _issue_session_auth_payload(request, session)
+            if http_status == status.HTTP_200_OK:
+                session.callback_consumed_at = timezone.now()
+                session.save(update_fields=['callback_consumed_at'])
+            return response_payload, http_status
+
+    payload, http_status = _consume_verified_session(request, token)
+    if http_status == status.HTTP_200_OK and payload.get('status') in (
+        TelegramAuthSession.STATUS_EXPIRED,
+        TelegramAuthSession.STATUS_CONSUMED,
+    ):
+        return payload, status.HTTP_400_BAD_REQUEST
+    return payload, http_status
 
 
 class TelegramAuthInitView(APIView):
@@ -161,12 +222,7 @@ class TelegramAuthExchangeView(APIView):
         serializer.is_valid(raise_exception=True)
         token = serializer.validated_data['token'].strip()
 
-        payload, http_status = _consume_verified_session(request, token)
-        if http_status == status.HTTP_200_OK and payload.get('status') in (
-            TelegramAuthSession.STATUS_EXPIRED,
-            TelegramAuthSession.STATUS_CONSUMED,
-        ):
-            return Response(payload, status=status.HTTP_400_BAD_REQUEST)
+        payload, http_status = _exchange_callback_session(request, token)
         return Response(payload, status=http_status)
 
 

@@ -34,6 +34,10 @@ function completeRedirect() {
 onMounted(async () => {
   const token = String(route.query.token || '').trim()
   if (!token) {
+    if (authStore.isAuthenticated) {
+      completeRedirect()
+      return
+    }
     errorMessage.value = 'Отсутствует токен авторизации.'
     return
   }
@@ -46,7 +50,10 @@ onMounted(async () => {
     }
     errorMessage.value = res.detail || 'Авторизация ещё не подтверждена. Пожалуйста, поделитесь контактом в боте.'
   } catch (err) {
-    // If polling in another tab already consumed the session and saved tokens
+    // Sync from localStorage in case another tab in the same browser just finished login
+    if (!authStore.isAuthenticated) {
+      await authStore.fetchMe()
+    }
     if (authStore.isAuthenticated) {
       completeRedirect()
       return

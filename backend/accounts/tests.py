@@ -191,6 +191,105 @@ class TelegramAuthFlowTests(APITestCase):
         self.assertTrue(ex2.data['profile']['onboarding_completed'])
 
     @patch('telegram_bot.handler.TelegramClient.send_message')
+    def test_telegram_return_button_works_even_after_background_polling(self, mock_send):
+        # 1. Start login session
+        init_resp = self.client.post(reverse('telegram-auth-init'))
+        self.assertEqual(init_resp.status_code, 201)
+        session_token = init_resp.data['session_token']
+
+        # 2. User completes /start + contact in Telegram
+        handler = TelegramBotHandler(self.bot_settings)
+        handler.handle_update(
+            {
+                'message': {
+                    'chat': {'id': 555099},
+                    'from': {'id': 555099, 'username': 'return_user', 'first_name': 'Алия'},
+                    'text': f'/start auth_{session_token}',
+                }
+            }
+        )
+        mock_send.reset_mock()
+        handler.handle_update(
+            {
+                'message': {
+                    'chat': {'id': 555099},
+                    'from': {'id': 555099, 'username': 'return_user', 'first_name': 'Алия'},
+                    'contact': {'user_id': 555099, 'phone_number': '+77019998877'},
+                }
+            }
+        )
+
+        session = TelegramAuthSession.objects.get(session_token=session_token)
+        self.assertTrue(session.callback_token)
+        self.assertNotEqual(session.callback_token, session.session_token)
+
+        # Inline button URL must carry callback_token
+        button_url = mock_send.call_args.kwargs['reply_markup']['inline_keyboard'][0][0]['url']
+        self.assertEqual(
+            button_url,
+            f'https://catalog.medinamoda.kz/auth/callback?token={session.callback_token}',
+        )
+
+        # 3. Original browser tab polls /status FIRST and consumes session_token
+        poll_resp = self.client.get(reverse('telegram-auth-status'), {'token': session_token})
+        self.assertEqual(poll_resp.status_code, 200)
+        self.assertEqual(poll_resp.data['status'], 'verified')
+        self.assertIn('access', poll_resp.data)
+
+        # 4. User then taps "Return to store" button in Telegram (opens in-app browser / new tab)
+        # Exchange with callback_token must STILL succeed!
+        cb_resp = self.client.post(
+            reverse('telegram-auth-exchange'),
+            {'token': session.callback_token},
+            format='json',
+        )
+        self.assertEqual(cb_resp.status_code, 200)
+        self.assertEqual(cb_resp.data['status'], 'verified')
+        self.assertIn('access', cb_resp.data)
+        self.assertEqual(cb_resp.data['profile']['phone'], '+77019998877')
+
+        # 5. Reusing callback_token a second time must be rejected (strict one-time token)
+        cb_replay = self.client.post(
+            reverse('telegram-auth-exchange'),
+            {'token': session.callback_token},
+            format='json',
+        )
+        self.assertEqual(cb_replay.status_code, 400)
+        self.assertEqual(cb_replay.data['status'], 'consumed')
+
+        # 6. Reverse order: clicking Telegram button BEFORE original tab polls must also allow both to succeed
+        init2 = self.client.post(reverse('telegram-auth-init'))
+        token2 = init2.data['session_token']
+        handler.handle_update(
+            {
+                'message': {
+                    'chat': {'id': 555099},
+                    'from': {'id': 555099, 'username': 'return_user'},
+                    'text': f'/start auth_{token2}',
+                }
+            }
+        )
+        handler.handle_update(
+            {
+                'message': {
+                    'chat': {'id': 555099},
+                    'from': {'id': 555099, 'username': 'return_user'},
+                    'contact': {'user_id': 555099, 'phone_number': '+77019998877'},
+                }
+            }
+        )
+        session2 = TelegramAuthSession.objects.get(session_token=token2)
+        cb2 = self.client.post(
+            reverse('telegram-auth-exchange'),
+            {'token': session2.callback_token},
+            format='json',
+        )
+        self.assertEqual(cb2.status_code, 200)
+        poll2 = self.client.get(reverse('telegram-auth-status'), {'token': token2})
+        self.assertEqual(poll2.status_code, 200)
+        self.assertEqual(poll2.data['status'], 'verified')
+
+    @patch('telegram_bot.handler.TelegramClient.send_message')
     def test_webhook_secret_validation_and_myid(self, mock_send):
         url = reverse('telegram-webhook')
         update = {

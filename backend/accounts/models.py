@@ -104,6 +104,19 @@ class TelegramAuthSession(models.Model):
     expires_at = models.DateTimeField('Истекает')
     created_at = models.DateTimeField('Создана', auto_now_add=True)
     verified_at = models.DateTimeField('Подтверждена', null=True, blank=True)
+    callback_token = models.CharField(
+        'Токен возврата из Telegram',
+        max_length=64,
+        blank=True,
+        null=True,
+        unique=True,
+        db_index=True,
+    )
+    callback_consumed_at = models.DateTimeField(
+        'Возврат из Telegram использован',
+        null=True,
+        blank=True,
+    )
 
     class Meta:
         db_table = 'telegram_auth_sessions'
@@ -119,10 +132,13 @@ class TelegramAuthSession(models.Model):
         return timezone.now() >= self.expires_at
 
     @classmethod
+    def generate_token(cls) -> str:
+        return secrets.token_urlsafe(32)[:48]
+
+    @classmethod
     def create_session(cls, ttl_minutes: int = 10) -> 'TelegramAuthSession':
-        token = secrets.token_urlsafe(32)[:48]
         return cls.objects.create(
-            session_token=token,
+            session_token=cls.generate_token(),
             status=cls.STATUS_PENDING,
             expires_at=timezone.now() + timedelta(minutes=ttl_minutes),
         )

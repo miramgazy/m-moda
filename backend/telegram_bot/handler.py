@@ -254,7 +254,8 @@ class TelegramBotHandler:
             session.phone = phone
             session.status = TelegramAuthSession.STATUS_VERIFIED
             session.verified_at = now
-            session.save(update_fields=['phone', 'status', 'verified_at'])
+            session.callback_token = TelegramAuthSession.generate_token()
+            session.save(update_fields=['phone', 'status', 'verified_at', 'callback_token'])
 
         self._safe_send(
             chat_id,
@@ -267,7 +268,8 @@ class TelegramBotHandler:
 
         public_base_url = (self.settings_obj.public_base_url or '').strip().rstrip('/')
         if public_base_url.startswith('https://'):
-            callback_url = f'{public_base_url}/auth/callback?token={session.session_token}'
+            return_token = session.callback_token or session.session_token
+            callback_url = f'{public_base_url}/auth/callback?token={return_token}'
             self._safe_send(
                 chat_id,
                 'Или нажмите кнопку ниже, чтобы сразу открыть магазин:',
