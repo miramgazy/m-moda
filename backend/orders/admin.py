@@ -3,7 +3,9 @@ from django.utils import timezone
 from django.utils.html import format_html
 from unfold.admin import ModelAdmin, TabularInline
 
-from .models import Order, OrderItem, PrintAgent
+from telegram_bot.notifications import send_order_shipped_notification
+
+from .models import CustomerReview, Order, OrderItem, PrintAgent
 
 
 class OrderItemInline(TabularInline):
@@ -112,9 +114,25 @@ class OrderAdmin(ModelAdmin):
     def mark_confirmed(self, request, queryset):
         queryset.update(status=Order.STATUS_CONFIRMED)
 
-    @admin.action(description='Отметить как «Отправлен»')
+    @admin.action(description='Отметить как «Отправлен» (с уведомлением клиенту)')
     def mark_shipped(self, request, queryset):
+        to_notify = list(
+            queryset.exclude(status=Order.STATUS_SHIPPED).select_related('customer')
+        )
         queryset.update(status=Order.STATUS_SHIPPED)
+        for order in to_notify:
+            order.status = Order.STATUS_SHIPPED
+            send_order_shipped_notification(order)
+
+    def save_model(self, request, obj, form, change):
+        previous_status = None
+        if change and obj.pk:
+            previous_status = (
+                Order.objects.filter(pk=obj.pk).values_list('status', flat=True).first()
+            )
+        super().save_model(request, obj, form, change)
+        if obj.status == Order.STATUS_SHIPPED and previous_status != Order.STATUS_SHIPPED:
+            send_order_shipped_notification(obj)
 
     @admin.action(description='Отметить как «Доставлен»')
     def mark_delivered(self, request, queryset):
@@ -206,3 +224,59 @@ class PrintAgentAdmin(ModelAdmin):
         if not obj.last_error:
             return '—'
         return obj.last_error[:60] + ('…' if len(obj.last_error) > 60 else '')
+
+
+@admin.register(CustomerReview)
+class CustomerReviewAdmin(ModelAdmin):
+    list_display = (
+        'author_name',
+        'stars_display',
+        'moderation_badge',
+        'order',
+        'product_name_snapshot',
+        'has_reply',
+        'created_at',
+    )
+    list_filter = ('moderation_status', 'rating', 'created_at')
+    search_fields = ('author_name', 'author_city', 'comment', 'order__order_number', 'product_name_snapshot')
+    readonly_fields = ('order', 'customer', 'moderated_by', 'moderated_at', 'admin_replied_at', 'created_at', 'updated_at')
+    actions = ['approve_reviews', 'reject_reviews']
+
+    @admin.display(description='Оценка')
+    def stars_display(self, obj: CustomerReview):
+        filled = '★' * obj.rating
+        empty = '☆' * (5 - obj.rating)
+        return format_html('<span style="color:#d97706;font-size:14px;">{}{}</span>', filled, empty)
+
+    @admin.display(description='Модерация')
+    def moderation_badge(self, obj: CustomerReview):
+        colors = {
+            CustomerReview.STATUS_PENDING: '#d97706',
+            CustomerReview.STATUS_APPROVED: '#15803d',
+            CustomerReview.STATUS_REJECTED: '#b91c1c',
+        }
+        return format_html(
+            '<span style="color:{};font-weight:600;">{}</span>',
+            colors.get(obj.moderation_status, '#374151'),
+            obj.get_moderation_status_display(),
+        )
+
+    @admin.display(description='Ответ', boolean=True)
+    def has_reply(self, obj: CustomerReview) -> bool:
+        return bool(obj.admin_reply.strip())
+
+    @admin.action(description='Одобрить и опубликовать выбранные отзывы')
+    def approve_reviews(self, request, queryset):
+        queryset.update(
+            moderation_status=CustomerReview.STATUS_APPROVED,
+            moderated_by=request.user,
+            moderated_at=timezone.now(),
+        )
+
+    @admin.action(description='Отклонить / скрыть выбранные отзывы')
+    def reject_reviews(self, request, queryset):
+        queryset.update(
+            moderation_status=CustomerReview.STATUS_REJECTED,
+            moderated_by=request.user,
+            moderated_at=timezone.now(),
+        )

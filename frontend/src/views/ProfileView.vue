@@ -378,6 +378,33 @@ function statusBadgeClass(status) {
               </a>
             </div>
 
+            <!-- Leave review CTA or status badge for shipped/delivered orders -->
+            <div
+              v-if="order.status === 'shipped' || order.status === 'delivered'"
+              class="flex flex-wrap items-center justify-between gap-2 text-xs"
+            >
+              <RouterLink
+                v-if="!order.has_review"
+                :to="`/reviews?order=${order.id}`"
+                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-semibold transition-colors"
+              >
+                ⭐ Оставить отзыв о заказе
+              </RouterLink>
+              <span
+                v-else
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300 font-medium"
+              >
+                ★ Ваш отзыв ({{ order.review_rating }}/5):
+                {{
+                  order.review_status === 'approved'
+                    ? 'опубликован'
+                    : order.review_status === 'rejected'
+                      ? 'скрыт модератором'
+                      : 'на модерации'
+                }}
+              </span>
+            </div>
+
             <div class="pt-3 border-t border-stone-200 dark:border-stone-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-stone-500 dark:text-stone-400">
               <div>
                 <span class="font-medium text-stone-700 dark:text-stone-300">

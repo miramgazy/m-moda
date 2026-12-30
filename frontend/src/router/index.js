@@ -7,6 +7,7 @@ import AuthCallbackView from '@/views/AuthCallbackView.vue'
 import CatalogView from '@/views/CatalogView.vue'
 import OnboardingView from '@/views/OnboardingView.vue'
 import ProfileView from '@/views/ProfileView.vue'
+import ReviewsView from '@/views/ReviewsView.vue'
 import TelegramLoginView from '@/views/TelegramLoginView.vue'
 
 const routes = [
@@ -21,6 +22,12 @@ const routes = [
     name: 'catalog',
     component: CatalogView,
     meta: { title: 'Каталог — MEDINA MODA' },
+  },
+  {
+    path: '/reviews',
+    name: 'reviews',
+    component: ReviewsView,
+    meta: { title: 'Отзывы клиентов — MEDINA MODA' },
   },
   {
     path: '/login',

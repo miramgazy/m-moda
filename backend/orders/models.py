@@ -1,6 +1,8 @@
+import secrets
 import uuid
 
 from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
 
@@ -70,6 +72,14 @@ class Order(models.Model):
     printed_at = models.DateTimeField('Время печати', null=True, blank=True)
     reprint_requested = models.BooleanField('Запрошена перепечать', default=False, db_index=True)
     print_error = models.TextField('Ошибка печати', blank=True, default='')
+    review_token = models.CharField(
+        'Токен для отзыва',
+        max_length=64,
+        unique=True,
+        blank=True,
+        null=True,
+        db_index=True,
+    )
     created_at = models.DateTimeField('Создан', auto_now_add=True)
     updated_at = models.DateTimeField('Обновлён', auto_now=True)
 
@@ -88,6 +98,13 @@ class Order(models.Model):
         if not code:
             return ''
         return f'https://post.kz/services/postal/{code}'
+
+    def ensure_review_token(self, save: bool = True) -> str:
+        if not self.review_token:
+            self.review_token = secrets.token_urlsafe(24)[:36]
+            if save and self.pk:
+                Order.objects.filter(pk=self.pk).update(review_token=self.review_token)
+        return self.review_token
 
 
 class OrderItem(models.Model):
@@ -211,3 +228,84 @@ class PrintAgent(models.Model):
         if self.status == self.STATUS_ERROR or bool(self.last_error.strip()):
             return self.STATUS_ERROR
         return self.STATUS_ONLINE
+
+
+class CustomerReview(models.Model):
+    STATUS_PENDING = 'pending'
+    STATUS_APPROVED = 'approved'
+    STATUS_REJECTED = 'rejected'
+
+    MODERATION_CHOICES = [
+        (STATUS_PENDING, 'На модерации'),
+        (STATUS_APPROVED, 'Одобрен'),
+        (STATUS_REJECTED, 'Отклонён'),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order = models.OneToOneField(
+        Order,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='review',
+        verbose_name='Заказ',
+    )
+    customer = models.ForeignKey(
+        CustomerProfile,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='reviews',
+        verbose_name='Клиент',
+    )
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='reviews',
+        verbose_name='Товар',
+    )
+    product_name_snapshot = models.CharField(
+        'Название товара',
+        max_length=255,
+        blank=True,
+        default='',
+    )
+    author_name = models.CharField('Имя клиента', max_length=120)
+    author_city = models.CharField('Город', max_length=100, blank=True, default='')
+    rating = models.PositiveSmallIntegerField(
+        'Оценка (1–5)',
+        validators=[MinValueValidator(1), MaxValueValidator(5)],
+        db_index=True,
+    )
+    comment = models.TextField('Текст отзыва')
+    moderation_status = models.CharField(
+        'Статус модерации',
+        max_length=20,
+        choices=MODERATION_CHOICES,
+        default=STATUS_PENDING,
+        db_index=True,
+    )
+    moderated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='moderated_reviews',
+        verbose_name='Модератор',
+    )
+    moderated_at = models.DateTimeField('Дата модерации', null=True, blank=True)
+    admin_reply = models.TextField('Ответ магазина', blank=True, default='')
+    admin_replied_at = models.DateTimeField('Дата ответа', null=True, blank=True)
+    created_at = models.DateTimeField('Создан', auto_now_add=True)
+    updated_at = models.DateTimeField('Обновлён', auto_now=True)
+
+    class Meta:
+        db_table = 'customer_reviews'
+        ordering = ['-created_at']
+        verbose_name = 'Отзыв клиента'
+        verbose_name_plural = 'Отзывы клиентов'
+
+    def __str__(self) -> str:
+        return f'{self.author_name} ({self.rating}★) — {self.get_moderation_status_display()}'

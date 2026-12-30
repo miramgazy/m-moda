@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   CheckCircle2,
   ChevronLeft,
@@ -10,11 +10,13 @@ import {
   Send,
   ShieldCheck,
   ShoppingBag,
+  Star,
   Truck,
   X,
   ZoomIn,
 } from 'lucide-vue-next'
 
+import { api } from '@/api/client'
 import ProductImage from '@/components/ProductImage.vue'
 import SocialLinks from '@/components/SocialLinks.vue'
 import { useCatalogStore } from '@/stores/catalog'
@@ -33,6 +35,18 @@ const lightboxOpen = ref(false)
 const selectedColor = ref('')
 const selectedSize = ref('')
 const quantity = ref(1)
+const reviewSummary = ref({ average_rating: 0, total_count: 0 })
+
+onMounted(async () => {
+  try {
+    const data = await api.get('/reviews/')
+    if (data?.summary) {
+      reviewSummary.value = data.summary
+    }
+  } catch {
+    // Ignore optional reviews badge error
+  }
+})
 
 // Native touch swipe support for gallery & lightbox on smartphones
 let touchStartX = 0
@@ -264,6 +278,18 @@ function submitAdd(openCartAfter = false) {
             <h1 class="font-serif text-xl sm:text-3xl font-semibold text-stone-900 dark:text-stone-50 leading-snug">
               {{ product.name }}
             </h1>
+
+            <RouterLink
+              v-if="reviewSummary.total_count > 0"
+              to="/reviews"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-900 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors"
+            >
+              <Star class="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
+              <span>{{ reviewSummary.average_rating.toFixed(1) }}</span>
+              <span class="text-stone-500 dark:text-stone-400 font-normal">
+                • {{ reviewSummary.total_count }} отзывов →
+              </span>
+            </RouterLink>
 
             <div class="flex items-baseline gap-2.5 flex-wrap">
               <span class="text-2xl sm:text-4xl font-bold text-stone-900 dark:text-white">

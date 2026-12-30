@@ -669,3 +669,136 @@ class CatalogDeliveryAndOrdersTests(APITestCase):
         recent_new.refresh_from_db()
         self.assertEqual(recent_new.status, Order.STATUS_CONFIRMED)
 
+    @patch('telegram_bot.client.TelegramClient.send_message')
+    def test_customer_reviews_premoderation_and_shipped_invite(self, mock_send):
+        from django.contrib.auth import get_user_model
+        from orders.models import CustomerReview, OrderItem
+
+        self.bot_settings.public_base_url = 'https://catalog.medinamoda.kz'
+        self.bot_settings.save()
+
+        User = get_user_model()
+        User.objects.create_user(
+            username='rev_manager',
+            password='ManagerPassword123',
+            is_staff=True,
+            is_superuser=False,
+        )
+
+        order = Order.objects.create(
+            order_number='MM-20261231-REV1',
+            customer=self.customer,
+            customer_name='Динара Касымова',
+            customer_phone='+77015556677',
+            status=Order.STATUS_NEW,
+            delivery_type='pickup',
+            delivery_city='Алматы',
+            items_total=Decimal('40000.00'),
+            total_amount=Decimal('40000.00'),
+        )
+        OrderItem.objects.create(
+            order=order,
+            product=self.prod_in_stock,
+            product_article=self.prod_in_stock.article,
+            product_name=self.prod_in_stock.name,
+            product_price=self.prod_in_stock.price,
+            quantity=1,
+            total_price=self.prod_in_stock.price,
+        )
+
+        # 1. Manager manually marks order as 'shipped' -> Telegram sends review invite button
+        mgr_login = self.client.post(
+            reverse('admin-auth-login'),
+            {'username': 'rev_manager', 'password': 'ManagerPassword123'},
+            format='json',
+        )
+        mgr_token = mgr_login.data['access']
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {mgr_token}')
+
+        ship_resp = self.client.patch(
+            reverse('admin-order-status', args=[order.id]),
+            {'status': Order.STATUS_SHIPPED},
+            format='json',
+        )
+        self.assertEqual(ship_resp.status_code, 200)
+        self.assertTrue(ship_resp.data['telegram_notified'])
+        order.refresh_from_db()
+        self.assertTrue(order.review_token)
+
+        mock_send.assert_called_once()
+        kb = mock_send.call_args.kwargs['reply_markup']['inline_keyboard']
+        self.assertEqual(
+            kb[0][0]['url'],
+            f'https://catalog.medinamoda.kz/reviews?token={order.review_token}',
+        )
+
+        # 2. Customer opens review invite link (no login needed) and submits a 5-star review
+        self.client.credentials()
+        invite_resp = self.client.get(reverse('reviews-invite'), {'token': order.review_token})
+        self.assertEqual(invite_resp.status_code, 200)
+        self.assertEqual(invite_resp.data['order_number'], 'MM-20261231-REV1')
+        self.assertFalse(invite_resp.data['already_reviewed'])
+
+        create_resp = self.client.post(
+            reverse('reviews-list-create'),
+            {
+                'review_token': order.review_token,
+                'rating': 5,
+                'author_name': 'Динара К.',
+                'comment': 'Отличное качество, очень быстрая доставка и вежливый сервис!',
+            },
+            format='json',
+        )
+        self.assertEqual(create_resp.status_code, 201)
+        self.assertEqual(create_resp.data['moderation_status'], CustomerReview.STATUS_PENDING)
+        review_id = create_resp.data['id']
+
+        # Duplicate review on same order is rejected
+        dup_resp = self.client.post(
+            reverse('reviews-list-create'),
+            {
+                'review_token': order.review_token,
+                'rating': 4,
+                'comment': 'Второй отзыв на тот же заказ',
+            },
+            format='json',
+        )
+        self.assertEqual(dup_resp.status_code, 400)
+
+        # 3. Pending review is NOT visible on public /api/reviews/ yet
+        pub_before = self.client.get(reverse('reviews-list-create'))
+        self.assertEqual(pub_before.status_code, 200)
+        self.assertEqual(pub_before.data['summary']['total_count'], 0)
+        self.assertEqual(len(pub_before.data['results']), 0)
+
+        # 4. Sales Manager sees pending review in /api/admin/reviews/ and approves it with reply
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {mgr_token}')
+        mod_list = self.client.get(reverse('admin-reviews-list'), {'status': 'pending'})
+        self.assertEqual(mod_list.status_code, 200)
+        self.assertEqual(mod_list.data['counts']['pending'], 1)
+        self.assertEqual(mod_list.data['results'][0]['order_number'], 'MM-20261231-REV1')
+
+        approve_resp = self.client.patch(
+            reverse('admin-reviews-detail', args=[review_id]),
+            {
+                'moderation_status': CustomerReview.STATUS_APPROVED,
+                'admin_reply': 'Спасибо, Динара! Будем рады новым заказам!',
+            },
+            format='json',
+        )
+        self.assertEqual(approve_resp.status_code, 200)
+        self.assertEqual(approve_resp.data['moderation_status'], CustomerReview.STATUS_APPROVED)
+
+        # 5. Approved review now appears publicly with rating summary and store reply
+        self.client.credentials()
+        pub_after = self.client.get(reverse('reviews-list-create'))
+        self.assertEqual(pub_after.status_code, 200)
+        self.assertEqual(pub_after.data['summary']['total_count'], 1)
+        self.assertEqual(pub_after.data['summary']['average_rating'], 5.0)
+        self.assertEqual(pub_after.data['summary']['distribution']['5'], 1)
+        self.assertEqual(pub_after.data['results'][0]['author_name'], 'Динара К.')
+        self.assertEqual(
+            pub_after.data['results'][0]['admin_reply'],
+            'Спасибо, Динара! Будем рады новым заказам!',
+        )
+

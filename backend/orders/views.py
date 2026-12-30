@@ -11,6 +11,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from accounts.authentication import CustomerJWTAuthentication
 from accounts.permissions import IsAuthenticatedCustomer, IsOnboardedCustomer, IsSuperUser
+from telegram_bot.notifications import send_order_shipped_notification
 
 from .models import Order, PrintAgent
 from .scanner_views import ORDER_NUMBER_EXTRACT_RE
@@ -138,16 +139,32 @@ class AdminOrderStatusUpdateView(APIView):
     permission_classes = [IsAdminUser]
 
     def patch(self, request, pk):
-        order = Order.objects.filter(pk=pk).prefetch_related('items').first()
+        order = (
+            Order.objects.filter(pk=pk)
+            .select_related('customer')
+            .prefetch_related('items')
+            .first()
+        )
         if order is None:
             return Response({'detail': 'Заказ не найден.'}, status=status.HTTP_404_NOT_FOUND)
 
         serializer = AdminOrderStatusSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        order.status = serializer.validated_data['status']
+        previous_status = order.status
+        new_status = serializer.validated_data['status']
+        order.status = new_status
         order.save(update_fields=['status', 'updated_at'])
-        return Response(OrderSerializer(order).data, status=status.HTTP_200_OK)
+
+        telegram_notified = False
+        telegram_message = ''
+        if new_status == Order.STATUS_SHIPPED and previous_status != Order.STATUS_SHIPPED:
+            telegram_notified, telegram_message = send_order_shipped_notification(order)
+
+        payload = OrderSerializer(order).data
+        payload['telegram_notified'] = telegram_notified
+        payload['telegram_message'] = telegram_message
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class AdminPrintAgentsListView(APIView):

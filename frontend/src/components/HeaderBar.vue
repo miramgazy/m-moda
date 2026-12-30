@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Moon, Package, Send, Shield, ShoppingBag, Sun, User } from 'lucide-vue-next'
+import { Moon, Package, Send, Shield, ShoppingBag, Star, Sun, User } from 'lucide-vue-next'
 
 import { useAuthStore } from '@/stores/auth'
 import { useCartStore } from '@/stores/cart'
@@ -14,6 +14,7 @@ const cartStore = useCartStore()
 const themeStore = useThemeStore()
 
 const isCatalogActive = computed(() => route.path === '/' || route.path === '/catalog')
+const isReviewsActive = computed(() => route.path === '/reviews')
 
 function openOrders() {
   if (!authStore.isAuthenticated) {
@@ -65,6 +66,18 @@ function openOrders() {
           >
             Каталог
           </RouterLink>
+          <RouterLink
+            to="/reviews"
+            class="px-3.5 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5"
+            :class="
+              isReviewsActive
+                ? 'bg-stone-100 dark:bg-stone-800 text-stone-900 dark:text-stone-50'
+                : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white hover:bg-stone-100/70 dark:hover:bg-stone-800/60'
+            "
+          >
+            <Star class="w-4 h-4 text-amber-500" />
+            Отзывы
+          </RouterLink>
           <button
             v-if="authStore.isAuthenticated"
             type="button"
@@ -87,6 +100,15 @@ function openOrders() {
 
       <!-- Actions (touch-friendly ≥40px targets on mobile) -->
       <div class="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        <!-- Mobile Reviews shortcut -->
+        <RouterLink
+          to="/reviews"
+          class="md:hidden w-10 h-10 rounded-xl border border-stone-200 dark:border-stone-800 text-amber-500 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors inline-flex items-center justify-center"
+          title="Отзывы клиентов"
+        >
+          <Star class="w-4 h-4" :class="isReviewsActive ? 'fill-amber-500' : ''" />
+        </RouterLink>
+
         <!-- Theme switch -->
         <button
           type="button"

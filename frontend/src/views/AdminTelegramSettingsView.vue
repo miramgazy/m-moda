@@ -12,6 +12,7 @@ import {
   Loader2,
   LogOut,
   MapPin,
+  MessageSquareText,
   Package,
   Printer,
   RefreshCw,
@@ -27,6 +28,7 @@ import {
 
 import { adminApi, STORAGE_KEYS } from '@/api/client'
 import AdminOrdersTab from '@/components/AdminOrdersTab.vue'
+import AdminReviewsTab from '@/components/AdminReviewsTab.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useCatalogStore } from '@/stores/catalog'
 import { extractApiError, formatDateTime } from '@/utils/format'
@@ -101,6 +103,9 @@ const newUserForm = reactive({
 const printAgents = ref([])
 const agentsLoading = ref(false)
 let agentsTimer = null
+
+// Reviews moderation pending badge count
+const pendingReviewsCount = ref(0)
 
 // Store Pickup Address & Social Links Settings
 const socialsForm = reactive({
@@ -276,10 +281,23 @@ async function saveStoreSocials() {
   }
 }
 
+async function fetchPendingReviewsCount() {
+  if (!isLoggedIn.value) return
+  try {
+    const data = await adminApi.get('/admin/reviews/?status=pending')
+    if (data?.counts) {
+      pendingReviewsCount.value = Number(data.counts.pending || 0)
+    }
+  } catch {
+    // Ignore badge fetch errors
+  }
+}
+
 async function loadAllAdminData() {
   await fetchAdminUsers()
   if (!isLoggedIn.value) return
 
+  fetchPendingReviewsCount()
   if (currentAdmin.value?.is_superuser) {
     await Promise.all([fetchSettings(), fetchStoreSocials(), fetchPrintAgents()])
     startAgentsPolling()
@@ -756,6 +774,27 @@ onBeforeUnmount(() => {
         </button>
 
         <button
+          type="button"
+          class="shrink-0 inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-colors"
+          :class="
+            activeTab === 'reviews'
+              ? 'bg-stone-900 dark:bg-brand-600 text-white shadow-sm'
+              : 'bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700'
+          "
+          @click="activeTab = 'reviews'"
+        >
+          <MessageSquareText class="w-4 h-4" />
+          Модерация отзывов
+          <span
+            v-if="pendingReviewsCount > 0"
+            class="px-1.5 py-0.5 rounded-full text-[11px] font-bold"
+            :class="activeTab === 'reviews' ? 'bg-white/20 text-white' : 'bg-amber-500 text-white'"
+          >
+            {{ pendingReviewsCount }}
+          </span>
+        </button>
+
+        <button
           v-if="isSuperuser"
           type="button"
           class="shrink-0 inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-colors"
@@ -829,6 +868,14 @@ onBeforeUnmount(() => {
 
       <!-- TAB 0: ORDERS (Sales Managers + Superadmins) -->
       <AdminOrdersTab v-if="activeTab === 'orders'" @unauthorized="logoutAdmin" />
+
+      <!-- TAB 0.5: REVIEWS MODERATION (Sales Managers + Superadmins) -->
+      <AdminReviewsTab
+        v-else-if="activeTab === 'reviews'"
+        :is-superuser="isSuperuser"
+        @unauthorized="logoutAdmin"
+        @counts-updated="(c) => (pendingReviewsCount = Number(c?.pending || 0))"
+      />
 
       <!-- TAB 1: TELEGRAM BOT -->
       <section v-else-if="activeTab === 'telegram' && isSuperuser" class="space-y-5">

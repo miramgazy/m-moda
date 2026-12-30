@@ -53,6 +53,9 @@ watch(
             <RouterLink to="/catalog" class="py-1 hover:text-stone-900 dark:hover:text-stone-200 transition-colors">
               Каталог
             </RouterLink>
+            <RouterLink to="/reviews" class="py-1 hover:text-stone-900 dark:hover:text-stone-200 transition-colors">
+              Отзывы
+            </RouterLink>
             <RouterLink
               v-if="authStore.canSeeAdminLink"
               to="/admin/telegram"

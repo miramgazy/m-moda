@@ -51,6 +51,9 @@ class OrderSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     tracking_url = serializers.ReadOnlyField()
+    has_review = serializers.SerializerMethodField()
+    review_status = serializers.SerializerMethodField()
+    review_rating = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -71,6 +74,9 @@ class OrderSerializer(serializers.ModelSerializer):
             'tracking_number',
             'tracking_url',
             'tracking_assigned_at',
+            'has_review',
+            'review_status',
+            'review_rating',
             'is_printed',
             'printed_at',
             'reprint_requested',
@@ -78,6 +84,23 @@ class OrderSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
         ]
+
+    def _get_review(self, obj: Order):
+        try:
+            return obj.review
+        except Exception:
+            return None
+
+    def get_has_review(self, obj: Order) -> bool:
+        return self._get_review(obj) is not None
+
+    def get_review_status(self, obj: Order) -> str:
+        rev = self._get_review(obj)
+        return rev.moderation_status if rev else ''
+
+    def get_review_rating(self, obj: Order):
+        rev = self._get_review(obj)
+        return rev.rating if rev else None
 
 
 class PrintAgentSerializer(serializers.ModelSerializer):

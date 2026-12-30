@@ -25,6 +25,8 @@ SALES_MANAGER_PERMS = (
     ('orders', 'view_order'),
     ('orders', 'change_order'),
     ('orders', 'view_orderitem'),
+    ('orders', 'view_customerreview'),
+    ('orders', 'change_customerreview'),
     ('catalog', 'view_category'),
     ('catalog', 'add_category'),
     ('catalog', 'change_category'),
