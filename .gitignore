@@ -24,7 +24,5 @@ frontend/.env
 agent/
 examples/
 
-# C# Print Agent build outputs
-print_agent/bin/
-print_agent/obj/
-print_agent/dist/
+# C# Print Agent (ignored entirely)
+print_agent/
