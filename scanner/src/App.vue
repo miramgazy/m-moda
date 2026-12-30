@@ -403,7 +403,12 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
   try {
     data = text ? JSON.parse(text) : {}
   } catch {
-    data = { detail: text || 'Ошибка сервера' }
+    const isHtml = text.trim().startsWith('<')
+    data = {
+      detail: isHtml
+        ? `Ошибка сервера (HTTP ${res.status}). Проверьте отсканированный код.`
+        : text || `Ошибка HTTP ${res.status}`,
+    }
   }
 
   if (!res.ok) {
@@ -454,7 +459,7 @@ async function handleOrderScanned(rawValue: string) {
   errorBanner.value = ''
   try {
     const order = await apiRequest<OrderData>(
-      `/scanner/orders/${encodeURIComponent(orderCode)}/`,
+      `/scanner/order/?code=${encodeURIComponent(orderCode)}`,
     )
     if (order.status === 'cancelled') {
       errorBanner.value = `Заказ ${order.order_number} отменён — трек-код присвоить нельзя.`
@@ -518,13 +523,13 @@ async function confirmAndSendTracking() {
   busy.value = true
   errorBanner.value = ''
   try {
-    const updated = await apiRequest<OrderData>(
-      `/scanner/orders/${encodeURIComponent(currentOrder.value.order_number)}/tracking/`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ tracking_number: cleaned }),
-      },
-    )
+    const updated = await apiRequest<OrderData>('/scanner/order/tracking/', {
+      method: 'POST',
+      body: JSON.stringify({
+        order_number: currentOrder.value.order_number,
+        tracking_number: cleaned,
+      }),
+    })
     completedOrder.value = updated
     tg.hapticNotification('success')
     step.value = 'success'

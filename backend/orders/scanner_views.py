@@ -24,6 +24,36 @@ from .models import Order
 from .serializers import OrderSerializer
 
 TRACKING_CLEAN_RE = re.compile(r'\s+')
+ORDER_NUMBER_EXTRACT_RE = re.compile(r'MM-\d{8}-[A-Z0-9]+', re.IGNORECASE)
+
+
+def _find_order_from_scan(raw_code: str) -> tuple[Order | None, str]:
+    cleaned = (raw_code or '').strip()
+    if not cleaned:
+        return None, ''
+
+    order = (
+        Order.objects.filter(order_number__iexact=cleaned)
+        .select_related('customer')
+        .prefetch_related('items')
+        .first()
+    )
+    if order is not None:
+        return order, cleaned
+
+    match = ORDER_NUMBER_EXTRACT_RE.search(cleaned)
+    if match:
+        extracted = match.group(0).upper()
+        order = (
+            Order.objects.filter(order_number__iexact=extracted)
+            .select_related('customer')
+            .prefetch_related('items')
+            .first()
+        )
+        if order is not None:
+            return order, extracted
+
+    return None, cleaned
 
 
 class ScannerAuthSerializer(serializers.Serializer):
@@ -31,6 +61,7 @@ class ScannerAuthSerializer(serializers.Serializer):
 
 
 class ScannerAssignTrackingSerializer(serializers.Serializer):
+    order_number = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
     tracking_number = serializers.CharField(max_length=100, required=True, allow_blank=False)
 
 
@@ -104,23 +135,25 @@ class ScannerOrderLookupView(APIView):
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsAdminUser]
 
-    def get(self, request, order_number: str):
-        cleaned = (order_number or '').strip()
+    def get(self, request, order_number: str = ''):
+        raw_code = order_number or request.query_params.get('code') or ''
+        cleaned = raw_code.strip()
         if not cleaned:
             return Response(
                 {'detail': 'Укажите номер заказа.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        order = (
-            Order.objects.filter(order_number__iexact=cleaned)
-            .select_related('customer')
-            .prefetch_related('items')
-            .first()
-        )
+        order, display_code = _find_order_from_scan(cleaned)
         if order is None:
+            short = display_code if len(display_code) <= 60 else display_code[:57] + '…'
             return Response(
-                {'detail': f'Заказ «{cleaned}» не найден в базе данных.'},
+                {
+                    'detail': (
+                        f'Заказ «{short}» не найден. '
+                        'Убедитесь, что вы сканируете QR-код заказа (MM-...).'
+                    )
+                },
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -139,14 +172,12 @@ class ScannerAssignTrackingView(APIView):
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsAdminUser]
 
-    def post(self, request, order_number: str):
-        cleaned_order = (order_number or '').strip()
-        order = (
-            Order.objects.filter(order_number__iexact=cleaned_order)
-            .select_related('customer')
-            .prefetch_related('items')
-            .first()
-        )
+    def post(self, request, order_number: str = ''):
+        serializer = ScannerAssignTrackingSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        cleaned_order = (order_number or serializer.validated_data.get('order_number') or '').strip()
+        order, _ = _find_order_from_scan(cleaned_order)
         if order is None:
             return Response(
                 {'detail': f'Заказ «{cleaned_order}» не найден.'},
@@ -159,8 +190,6 @@ class ScannerAssignTrackingView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        serializer = ScannerAssignTrackingSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
         raw_tracking = serializer.validated_data['tracking_number']
         tracking = TRACKING_CLEAN_RE.sub('', raw_tracking).upper()
 

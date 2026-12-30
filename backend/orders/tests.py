@@ -527,14 +527,22 @@ class CatalogDeliveryAndOrdersTests(APITestCase):
         )
 
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {scanner_token}')
-        lookup = self.client.get(reverse('scanner-order-lookup', args=['MM-20261230-SCAN']))
+        lookup = self.client.get(reverse('scanner-order-lookup-query'), {'code': 'MM-20261230-SCAN'})
         self.assertEqual(lookup.status_code, 200)
         self.assertEqual(lookup.data['customer_name'], 'Динара Касымова')
 
+        # Scanning a random URL with slashes must return clean JSON 404 (never HTML 404)
+        url_scan = self.client.get(
+            reverse('scanner-order-lookup-query'),
+            {'code': 'https://example.com/some/other/qr'},
+        )
+        self.assertEqual(url_scan.status_code, 404)
+        self.assertIn('не найден', url_scan.data['detail'])
+
         # Accidentally scanning order number as tracking code is rejected
         bad_track = self.client.post(
-            reverse('scanner-assign-tracking', args=['MM-20261230-SCAN']),
-            {'tracking_number': 'MM-20261230-SCAN'},
+            reverse('scanner-assign-tracking-body'),
+            {'order_number': 'MM-20261230-SCAN', 'tracking_number': 'MM-20261230-SCAN'},
             format='json',
         )
         self.assertEqual(bad_track.status_code, 400)
@@ -542,8 +550,8 @@ class CatalogDeliveryAndOrdersTests(APITestCase):
         # Assign real Kazpost tracking code -> status becomes shipped & customer receives post.kz link
         mock_send.reset_mock()
         ok_track = self.client.post(
-            reverse('scanner-assign-tracking', args=['MM-20261230-SCAN']),
-            {'tracking_number': 'ap083440484kz'},
+            reverse('scanner-assign-tracking-body'),
+            {'order_number': 'MM-20261230-SCAN', 'tracking_number': 'ap083440484kz'},
             format='json',
         )
         self.assertEqual(ok_track.status_code, 200)
