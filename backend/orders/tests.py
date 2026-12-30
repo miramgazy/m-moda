@@ -572,3 +572,100 @@ class CatalogDeliveryAndOrdersTests(APITestCase):
             'https://post.kz/services/postal/AP083440484KZ',
         )
 
+    def test_admin_orders_list_filters_search_and_status_update(self):
+        from datetime import timedelta
+        from django.contrib.auth import get_user_model
+        from django.utils import timezone
+
+        User = get_user_model()
+        User.objects.create_user(
+            username='orders_mgr',
+            password='ManagerPassword123',
+            is_staff=True,
+            is_superuser=False,
+        )
+
+        recent_new = Order.objects.create(
+            order_number='MM-20261230-AAA1',
+            customer=self.customer,
+            customer_name='Динара Касымова',
+            customer_phone='+77015556677',
+            status=Order.STATUS_NEW,
+            delivery_type='mail',
+            delivery_city='Алматы',
+            delivery_address='ул. Абая 10',
+            items_total=Decimal('25000.00'),
+            total_amount=Decimal('26500.00'),
+        )
+        recent_shipped = Order.objects.create(
+            order_number='MM-20261230-BBB2',
+            customer=self.customer,
+            customer_name='Алия Нурланова',
+            customer_phone='+77021112233',
+            status=Order.STATUS_SHIPPED,
+            tracking_number='AP083440484KZ',
+            delivery_type='mail',
+            delivery_city='Астана',
+            delivery_address='пр. Туран 5',
+            items_total=Decimal('40000.00'),
+            total_amount=Decimal('41500.00'),
+        )
+        old_order = Order.objects.create(
+            order_number='MM-20261101-OLD1',
+            customer=self.customer,
+            customer_name='Старый Клиент',
+            customer_phone='+77059990011',
+            status=Order.STATUS_NEW,
+            delivery_type='pickup',
+            items_total=Decimal('10000.00'),
+            total_amount=Decimal('10000.00'),
+        )
+        Order.objects.filter(pk=old_order.pk).update(created_at=timezone.now() - timedelta(days=45))
+
+        url = reverse('admin-orders-list')
+        # Guest & regular customer rejected
+        self.assertEqual(self.client.get(url).status_code, 401)
+
+        # Login as Sales Manager
+        login_resp = self.client.post(
+            reverse('admin-auth-login'),
+            {'username': 'orders_mgr', 'password': 'ManagerPassword123'},
+            format='json',
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {login_resp.data["access"]}')
+
+        # Default 30 days excludes 45-day-old order
+        r_default = self.client.get(url)
+        self.assertEqual(r_default.status_code, 200)
+        self.assertEqual(r_default.data['days'], 30)
+        self.assertEqual(r_default.data['total'], 2)
+        self.assertEqual(r_default.data['counts']['new'], 1)
+        self.assertEqual(r_default.data['counts']['shipped'], 1)
+
+        # Filter by status=shipped
+        r_shipped = self.client.get(url, {'status': 'shipped'})
+        self.assertEqual(r_shipped.data['total'], 1)
+        self.assertEqual(r_shipped.data['results'][0]['order_number'], 'MM-20261230-BBB2')
+
+        # Search by normalized KZ phone (8 701 555 66 77 -> +77015556677)
+        r_phone = self.client.get(url, {'search': '8 (701) 555-66-77'})
+        self.assertEqual(r_phone.data['total'], 1)
+        self.assertEqual(r_phone.data['results'][0]['order_number'], 'MM-20261230-AAA1')
+
+        # Search by customer name
+        r_name = self.client.get(url, {'search': 'Нурланова'})
+        self.assertEqual(r_name.data['total'], 1)
+        self.assertEqual(r_name.data['results'][0]['order_number'], 'MM-20261230-BBB2')
+
+        # days=all includes 45-day-old order
+        r_all = self.client.get(url, {'days': 'all'})
+        self.assertEqual(r_all.data['total'], 3)
+
+        # Quick status update PATCH
+        st_url = reverse('admin-order-status', args=[recent_new.id])
+        patch_resp = self.client.patch(st_url, {'status': Order.STATUS_CONFIRMED}, format='json')
+        self.assertEqual(patch_resp.status_code, 200)
+        self.assertEqual(patch_resp.data['status'], Order.STATUS_CONFIRMED)
+        recent_new.refresh_from_db()
+        self.assertEqual(recent_new.status, Order.STATUS_CONFIRMED)
+

@@ -12,6 +12,7 @@ import {
   Loader2,
   LogOut,
   MapPin,
+  Package,
   Printer,
   RefreshCw,
   Save,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-vue-next'
 
 import { adminApi, STORAGE_KEYS } from '@/api/client'
+import AdminOrdersTab from '@/components/AdminOrdersTab.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useCatalogStore } from '@/stores/catalog'
 import { extractApiError, formatDateTime } from '@/utils/format'
@@ -32,7 +34,7 @@ import { extractApiError, formatDateTime } from '@/utils/format'
 const authStore = useAuthStore()
 const catalogStore = useCatalogStore()
 const isLoggedIn = ref(Boolean(localStorage.getItem(STORAGE_KEYS.ADMIN_ACCESS)))
-const activeTab = ref('telegram') // telegram | socials | users | printers
+const activeTab = ref('orders') // orders | telegram | socials | users | printers
 const currentAdmin = ref(null)
 
 // Admin Login (password + Telegram)
@@ -282,7 +284,7 @@ async function loadAllAdminData() {
     await Promise.all([fetchSettings(), fetchStoreSocials(), fetchPrintAgents()])
     startAgentsPolling()
   } else {
-    activeTab.value = 'users'
+    activeTab.value = 'orders'
     stopAgentsPolling()
   }
 }
@@ -581,7 +583,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="max-w-3xl mx-auto px-4 py-8 sm:py-12">
+  <div class="max-w-5xl mx-auto px-4 py-8 sm:py-12">
     <!-- Admin Login -->
     <div
       v-if="!isLoggedIn"
@@ -740,6 +742,20 @@ onBeforeUnmount(() => {
       <!-- Navigation Tabs (horizontally scrollable on mobile) -->
       <div class="flex flex-nowrap overflow-x-auto no-scrollbar gap-2 border-b border-stone-200 dark:border-stone-800 pb-3 -mx-1 px-1">
         <button
+          type="button"
+          class="shrink-0 inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-colors"
+          :class="
+            activeTab === 'orders'
+              ? 'bg-stone-900 dark:bg-brand-600 text-white shadow-sm'
+              : 'bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700'
+          "
+          @click="activeTab = 'orders'"
+        >
+          <Package class="w-4 h-4" />
+          Заказы
+        </button>
+
+        <button
           v-if="isSuperuser"
           type="button"
           class="shrink-0 inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-medium transition-colors"
@@ -811,8 +827,11 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
+      <!-- TAB 0: ORDERS (Sales Managers + Superadmins) -->
+      <AdminOrdersTab v-if="activeTab === 'orders'" @unauthorized="logoutAdmin" />
+
       <!-- TAB 1: TELEGRAM BOT -->
-      <section v-if="activeTab === 'telegram' && isSuperuser" class="space-y-5">
+      <section v-else-if="activeTab === 'telegram' && isSuperuser" class="space-y-5">
         <div class="flex items-center justify-between flex-wrap gap-2">
           <div class="flex items-center gap-2 text-xs">
             <span
